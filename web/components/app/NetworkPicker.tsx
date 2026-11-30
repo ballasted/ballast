@@ -3,7 +3,7 @@
 import { useAccount, useSwitchChain } from "wagmi";
 import { CHAIN_LIST, COMING_SOON_CHAINS, type ChainId } from "@/lib/chains/registry";
 import { useActiveChain } from "@/lib/chains/useActiveChain";
-import { SolanaLogo, BnbLogo, ChainGlyph } from "@/components/app/ChainLogos";
+import { ChainLogo } from "@/components/app/ChainLogo";
 import { cn } from "@/lib/cn";
 
 // Runtime network selector for the ONE app serving BOTH live chains, plus the
@@ -41,7 +41,7 @@ export function NetworkPicker({ className }: { className?: string }) {
                 active ? "chip-accent" : "chip-neutral opacity-60 hover:opacity-100",
               )}
             >
-              <ChainGlyph label={c.name} size={14} />
+              <ChainLogo chainId={c.id} size={14} />
               {c.name}
               {c.label && (
                 <span className="ml-1 text-[9px] font-semibold uppercase tracking-wide text-text-faint">
@@ -61,7 +61,7 @@ export function NetworkPicker({ className }: { className?: string }) {
             title={`${c.name} — ${c.note}`}
             className="chip chip-neutral cursor-not-allowed opacity-50"
           >
-            {c.key === "solana" ? <SolanaLogo size={14} /> : <BnbLogo size={14} />}
+            <ChainLogo chainId={c.key} size={14} />
             {c.name}
             <span className="ml-1 text-[9px] font-semibold uppercase tracking-wide text-text-faint">
               soon

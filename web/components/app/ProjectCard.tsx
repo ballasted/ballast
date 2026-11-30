@@ -14,6 +14,7 @@ import { marketCapUsd, marketCapSupply } from "@/lib/market";
 import { cn } from "@/lib/cn";
 import { isPriorPinnedToken } from "@/components/app/token/ProtocolTokenNotice";
 import { DEFAULT_CHAIN_ID, getChainConfig, tokenHref } from "@/lib/chains/registry";
+import { ChainLogo } from "@/components/app/ChainLogo";
 
 type BackingAssetView = { asset: `0x${string}` };
 
@@ -52,7 +53,7 @@ export function ProjectCard({ project }: { project: Project }) {
 
   return (
     <Link href={tokenHref(token, chainId)} className="card card-hover group flex h-full flex-col overflow-hidden">
-      <CardMedia logo={logo} symbol={symbol} chainLabel={offDefaultChain ? chainLabel : undefined} />
+      <CardMedia logo={logo} symbol={symbol} chainId={offDefaultChain ? chainId : undefined} chainLabel={offDefaultChain ? chainLabel : undefined} />
 
       <div className="flex flex-1 flex-col p-4">
         <div className="min-w-0">
@@ -84,13 +85,16 @@ export function ProjectCard({ project }: { project: Project }) {
 // Media band: the project logo, full-bleed, nothing overlaid on it. Falls back
 // to a branded initials plate when there's no image (or it fails / is
 // withheld), so a card is never a broken image and never a bare grey box.
-function CardMedia({ logo, symbol, chainLabel }: { logo?: string; symbol?: string; chainLabel?: string }) {
+function CardMedia({ logo, symbol, chainId, chainLabel }: { logo?: string; symbol?: string; chainId?: number; chainLabel?: string }) {
   const [failed, setFailed] = useState(false);
   const showImg = Boolean(logo) && !failed;
   return (
     <div className="relative aspect-square w-full overflow-hidden border-b border-border bg-surface-raised">
       {chainLabel ? (
-        <span className="absolute left-2 top-2 z-10 chip chip-neutral bg-bg/80 backdrop-blur">{chainLabel}</span>
+        <span className="absolute left-2 top-2 z-10 chip chip-neutral bg-bg/80 backdrop-blur">
+          {chainId !== undefined ? <ChainLogo chainId={chainId} size={12} /> : null}
+          {chainLabel}
+        </span>
       ) : null}
       {showImg ? (
         // eslint-disable-next-line @next/next/no-img-element

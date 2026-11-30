@@ -72,6 +72,9 @@ export type ChainConfig = {
   quoteSymbol: string; // WETH / WHYPE
   explorerUrl: string;
   caipNetworkId: `eip155:${number}`;
+  /** Public path to this chain's official logo file (web/public/chain/…). The ONE
+   *  place a chain's mark lives — rendered via <ChainLogo chainId/>. */
+  logo: string;
   /** Wallet-reachable public RPC (used for wallet_addEthereumChain + client fallback). */
   publicRpcUrl: string;
   swapEncoding: SwapEncoding;
@@ -101,6 +104,7 @@ const ROBINHOOD_CONFIG: ChainConfig = {
   quoteSymbol: "WETH",
   explorerUrl: "https://robinhoodchain.blockscout.com",
   caipNetworkId: "eip155:4663",
+  logo: "/chain/robinhood.png",
   publicRpcUrl: process.env.NEXT_PUBLIC_RPC_URL_4663 || ROBINHOOD_PUBLIC_RPC,
   swapEncoding: "robinhood-fork",
   fee: { kind: "fixed", bps: 300 }, // 3% display default; read live from FeeConfig
@@ -125,6 +129,7 @@ const ELYSIUM_CONFIG: ChainConfig = {
   quoteSymbol: "WHYPE",
   explorerUrl: "https://elyscan.live",
   caipNetworkId: "eip155:99901",
+  logo: "/chain/elysium.png",
   publicRpcUrl: process.env.NEXT_PUBLIC_RPC_URL_99901 || ELYSIUM_PUBLIC_RPC,
   // Verified on a 99901 fork: the UR requires the minHopPriceX36 fork field;
   // standard v4 calldata reverts. See lib/chainProfile.ts + scripts/elysiumEncDebug.mts.
@@ -163,12 +168,42 @@ export type ComingSoonChain = {
   name: string;
   /** Short English note shown on the disabled picker entry. */
   note: string;
+  logo: string;
 };
 
 export const COMING_SOON_CHAINS: ComingSoonChain[] = [
-  { key: "solana", name: "Solana", note: "Live today — still building" },
-  { key: "bnb", name: "BNB Chain", note: "Live today — still building" },
+  { key: "solana", name: "Solana", note: "Live today — still building", logo: "/chain/solana.svg" },
+  { key: "bnb", name: "BNB Chain", note: "Live today — still building", logo: "/chain/bnb.svg" },
 ];
+
+// ── Logo resolution ──────────────────────────────────────────────────────────
+// A chain's official logo lives in exactly one place: the file under
+// web/public/chain/ referenced here. Keyed by numeric chain id AND by string key
+// (robinhood/elysium/bnb/solana) so both EVM chains and the non-EVM Solana network
+// resolve through the same <ChainLogo/> component. Never draw/recolor a logo — if a
+// size looks wrong, change the size, not the file.
+const CHAIN_LOGOS: Record<string, string> = {
+  "4663": "/chain/robinhood.png",
+  robinhood: "/chain/robinhood.png",
+  "99901": "/chain/elysium.png",
+  elysium: "/chain/elysium.png",
+  "56": "/chain/bnb.svg",
+  bnb: "/chain/bnb.svg",
+  solana: "/chain/solana.svg",
+};
+
+/** The official logo path for a chain id (number) or network key (string). */
+export function logoForChain(id: number | string): string | undefined {
+  if (isSupportedChainId(Number(id))) return CHAINS[Number(id) as ChainId].logo;
+  return CHAIN_LOGOS[String(id)];
+}
+
+/** Elysium's mark is a round, transparent PNG and must render round (never clipped
+ *  into a square). Other marks render as-is. The <ChainLogo/> uses this to decide
+ *  whether to apply `rounded-full`. */
+export function isRoundLogo(id: number | string): boolean {
+  return String(id) === "99901" || String(id) === "elysium";
+}
 
 export function isSupportedChainId(id: number): id is ChainId {
   return id === 4663 || id === 99901;

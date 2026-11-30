@@ -14,6 +14,7 @@ import { useProjectMeta } from "@/hooks/useProjectMeta";
 import { ipfsToGateway } from "@/lib/ipfs";
 import { SwapPanelV5 } from "@/components/app/SwapPanelV5";
 import { LimitOrderPanel } from "@/components/app/LimitOrderPanel";
+import { ChainLogo } from "@/components/app/ChainLogo";
 
 function fmtPrice(v: bigint | undefined): string {
   if (v === undefined) return "—";
@@ -134,7 +135,10 @@ export function TokenViewV5({ token, chainId = ELYSIUM_CHAIN_ID }: { token: Addr
           <div className="flex items-center gap-2">
             <h1 className="font-serif text-xl font-semibold text-bone">{(name as string) || sym}</h1>
             <span className="chip chip-neutral">{sym}</span>
-            {chainCfg.label ? <span className="chip chip-accent">{chainCfg.label}</span> : null}
+            <span className="chip chip-accent">
+              <ChainLogo chainId={chainId} size={13} />
+              {chainCfg.label || chainCfg.name}
+            </span>
           </div>
           <a
             className="font-mono text-xs text-text-faint hover:text-green"

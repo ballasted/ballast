@@ -14,7 +14,8 @@ import { useAssets } from "@/hooks/useAssets";
 import { useMyRoundups } from "@/hooks/useMyRoundups";
 import { isRetiredToken } from "@/lib/contracts";
 import { activeChain } from "@/lib/chain";
-import { tokenHref } from "@/lib/chains/registry";
+import { tokenHref, DEFAULT_CHAIN_ID, getChainConfig } from "@/lib/chains/registry";
+import { ChainLogo } from "@/components/app/ChainLogo";
 import { CopyAddress } from "@/components/app/CopyAddress";
 import { formatUsd, formatBackingPerToken, formatTokenAmount, shortAddress } from "@/lib/format";
 import type { Project } from "@/hooks/useProjects";
@@ -188,6 +189,12 @@ function HoldingRow({ h }: { h: Holding }) {
         <div className="min-w-0">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="min-w-0 truncate font-semibold text-text-primary">{p.symbol ?? "—"}</span>
+            {p.chainId !== DEFAULT_CHAIN_ID && (
+              <span className="chip chip-neutral shrink-0" title={getChainConfig(p.chainId).name}>
+                <ChainLogo chainId={p.chainId} size={12} />
+                {getChainConfig(p.chainId).name}
+              </span>
+            )}
             {isRetiredToken(p.token) && <span className="chip chip-neutral shrink-0">Retired</span>}
             <BackedByChip backingAsset={backingAsset?.asset} registry={registry} registryLoaded={!registryLoading} compact />
             <PoolChips quoteAssets={p.quoteAssets} registry={registry} registryLoaded={!registryLoading} compact />
@@ -222,6 +229,12 @@ function LaunchRow({ p }: { p: Project }) {
         <div className="min-w-0">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="min-w-0 truncate font-semibold text-text-primary">{p.symbol ?? "—"}</span>
+            {p.chainId !== DEFAULT_CHAIN_ID && (
+              <span className="chip chip-neutral shrink-0" title={getChainConfig(p.chainId).name}>
+                <ChainLogo chainId={p.chainId} size={12} />
+                {getChainConfig(p.chainId).name}
+              </span>
+            )}
             {isRetiredToken(p.token) && <span className="chip chip-neutral shrink-0">Retired</span>}
             <BackedByChip backingAsset={backingAsset?.asset} registry={registry} registryLoaded={!registryLoading} compact />
             <PoolChips quoteAssets={p.quoteAssets} registry={registry} registryLoaded={!registryLoading} compact />
