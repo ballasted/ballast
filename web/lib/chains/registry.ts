@@ -26,6 +26,10 @@ import { ELYSIUM_DEFAULTS } from "../contracts";
 export type ChainId = 4663 | 99901;
 
 export const DEFAULT_CHAIN_ID: ChainId = 4663;
+/** The gen-4 (Robinhood) chain id — the default chain. */
+export const ROBINHOOD_CHAIN_ID: ChainId = 4663;
+/** The gen-5 (Elysium) chain id — the only gen-5 chain. */
+export const ELYSIUM_CHAIN_ID: ChainId = 99901;
 
 /** How a chain's v4 UniversalRouter wants its ExactInputSingle params encoded.
  *  Robinhood AND Elysium both use the `minHopPriceX36` fork struct — Elysium's
@@ -162,6 +166,16 @@ export const CHAIN_SLUGS: Record<ChainId, string> = { 4663: "robinhood", 99901: 
 const SLUG_TO_ID: Record<string, ChainId> = { robinhood: 4663, elysium: 99901 };
 export function chainIdFromSlug(slug: string | undefined): ChainId | undefined {
   return slug ? SLUG_TO_ID[slug.toLowerCase()] : undefined;
+}
+
+/** A token page URL, chain-scoped when the token isn't on the default chain. The
+ *  bare /app/token/[address] route stays the default-chain (Robinhood) URL so every
+ *  existing gen-4 link is unchanged; an Elysium token links to its `[chain]` route. */
+export function tokenHref(address: string, chainId?: number): string {
+  if (chainId && chainId !== DEFAULT_CHAIN_ID && isSupportedChainId(chainId)) {
+    return `/app/token/${CHAIN_SLUGS[chainId]}/${address}`;
+  }
+  return `/app/token/${address}`;
 }
 
 // ── Per-chain server RPC resolution ──────────────────────────────────────────

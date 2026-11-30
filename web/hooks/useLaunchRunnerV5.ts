@@ -4,12 +4,9 @@ import { useCallback, useRef, useState } from "react";
 import { useWriteContract, usePublicClient } from "wagmi";
 import { decodeEventLog, type Address } from "viem";
 import { ballastFactoryV5Abi } from "@/lib/abisV5";
-import { FACTORY_ADDRESS, WETH_ADDRESS } from "@/lib/contracts";
-import { activeChain } from "@/lib/chain";
+import { ELYSIUM_CHAIN_ID, getChainConfig } from "@/lib/chains/registry";
 import { decodeTxError } from "@/lib/txError";
 import { pollReceipt } from "@/lib/waitForReceipt";
-
-const CHAIN_ID = activeChain.id;
 
 export type StepStatus = "idle" | "pending" | "confirming" | "success" | "error" | "lost";
 export type LaunchStep = {
@@ -52,7 +49,12 @@ function isHandled(e: unknown): e is HandledError {
 
 export type LaunchResultV5 = { token: Address; feeRouter: Address };
 
-export function useLaunchRunnerV5() {
+export function useLaunchRunnerV5(chainId: number = ELYSIUM_CHAIN_ID) {
+  const chainCfg = getChainConfig(chainId);
+  const CHAIN_ID = chainId;
+  const FACTORY_ADDRESS = chainCfg.addresses.factory;
+  const WETH_ADDRESS = chainCfg.addresses.wrappedNative; // WHYPE on Elysium
+
   const { writeContractAsync } = useWriteContract();
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
 
@@ -193,7 +195,7 @@ export function useLaunchRunnerV5() {
         setIsRunning(false);
       }
     },
-    [publicClient, writeContractAsync, patch],
+    [publicClient, writeContractAsync, patch, FACTORY_ADDRESS, WETH_ADDRESS, CHAIN_ID],
   );
 
   const reset = useCallback(() => {

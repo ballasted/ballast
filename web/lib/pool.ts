@@ -46,9 +46,17 @@ export function poolKeyForToken(
 // Every candidate (hook, key, poolId) for a token, newest hook first. A token's pool
 // lives under exactly ONE of these — the resolver probes pool state and picks the
 // live one, so prior-hook tokens keep resolving after a hook redeploy.
-export function candidatePoolKeys(token: Address, quoteAsset: Address): { hook: Address; key: PoolKey; id: Hex }[] {
+//
+// `hooks` defaults to the build-time (gen-4) union so existing callers are
+// unchanged; a chain-scoped caller passes its OWN chain's hook list (e.g. the
+// single Elysium gen-5 hook) so the one app can resolve pools on either chain.
+export function candidatePoolKeys(
+  token: Address,
+  quoteAsset: Address,
+  hooks: readonly Address[] = HOOK_ADDRESSES,
+): { hook: Address; key: PoolKey; id: Hex }[] {
   const out: { hook: Address; key: PoolKey; id: Hex }[] = [];
-  for (const hook of HOOK_ADDRESSES) {
+  for (const hook of hooks) {
     const key = poolKeyForToken(token, quoteAsset, hook);
     if (key) out.push({ hook, key, id: poolId(key) });
   }

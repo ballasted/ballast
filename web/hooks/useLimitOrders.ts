@@ -5,13 +5,8 @@ import { useAccount, usePublicClient, useWriteContract } from "wagmi";
 import { parseUnits, type Address } from "viem";
 import { erc20Abi } from "@/lib/abis";
 import { ballastHookV5Abi } from "@/lib/abisV5";
-import {
-  HOOK_ADDRESS,
-  WETH_ADDRESS,
-  POOL_MANAGER_ADDRESS,
-  TICK_SPACING,
-} from "@/lib/contracts";
-import { activeChain } from "@/lib/chain";
+import { TICK_SPACING } from "@/lib/contracts";
+import { ELYSIUM_CHAIN_ID, getChainConfig } from "@/lib/chains/registry";
 import { poolKeyForToken, tokenIsCurrency0, poolId as computePoolId } from "@/lib/pool";
 import {
   getSqrtRatioAtTick,
@@ -22,8 +17,6 @@ import {
 import { readElysiumPoolState } from "@/lib/elysiumQuote";
 import { decodeTxError } from "@/lib/txError";
 import { pollReceipt } from "@/lib/waitForReceipt";
-
-const CHAIN_ID = activeChain.id;
 
 export type LimitSide = "buy" | "sell";
 export type LimitPhase = "idle" | "approving" | "placing" | "cancelling" | "withdrawing" | "success" | "error";
@@ -49,24 +42,24 @@ export type LiveOrder = StoredOrder & {
   state: "open" | "filled" | "gone";
 };
 
-function storeKey(account: Address): string {
-  return `ballast:limitorders:${CHAIN_ID}:${account.toLowerCase()}`;
+function storeKey(account: Address, chainId: number): string {
+  return `ballast:limitorders:${chainId}:${account.toLowerCase()}`;
 }
 
-function loadOrders(account: Address): StoredOrder[] {
+function loadOrders(account: Address, chainId: number): StoredOrder[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(storeKey(account));
+    const raw = window.localStorage.getItem(storeKey(account, chainId));
     return raw ? (JSON.parse(raw) as StoredOrder[]) : [];
   } catch {
     return [];
   }
 }
 
-function saveOrders(account: Address, orders: StoredOrder[]) {
+function saveOrders(account: Address, chainId: number, orders: StoredOrder[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(storeKey(account), JSON.stringify(orders));
+    window.localStorage.setItem(storeKey(account, chainId), JSON.stringify(orders));
   } catch {
     /* quota / disabled — non-fatal, listing just won't persist */
   }
@@ -80,7 +73,17 @@ function saveOrders(account: Address, orders: StoredOrder[]) {
  * The user enters a target price + input amount; we convert to (tickLower, liquidity)
  * with the canonical v4 math. place → cancel (unfilled) / withdraw (filled).
  */
-export function useLimitOrders(token: Address | undefined, quoteAsset: Address | undefined = WETH_ADDRESS) {
+export function useLimitOrders(
+  token: Address | undefined,
+  quoteAsset: Address | undefined = undefined,
+  chainId: number = ELYSIUM_CHAIN_ID,
+) {
+  const chainCfg = getChainConfig(chainId);
+  const CHAIN_ID = chainId;
+  const hook = chainCfg.addresses.hook;
+  const poolManager = chainCfg.addresses.poolManager;
+  const qa = quoteAsset ?? chainCfg.addresses.wrappedNative; // WHYPE on Elysium
+
   const { address: account } = useAccount();
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
@@ -91,17 +94,16 @@ export function useLimitOrders(token: Address | undefined, quoteAsset: Address |
   const [orders, setOrders] = useState<LiveOrder[]>([]);
   const [currentTick, setCurrentTick] = useState<number | undefined>();
 
-  const hook = HOOK_ADDRESS;
   const key = useMemo(
-    () => (token && quoteAsset && hook ? poolKeyForToken(token, quoteAsset, hook) : undefined),
-    [token, quoteAsset, hook],
+    () => (token && qa && hook ? poolKeyForToken(token, qa, hook) : undefined),
+    [token, qa, hook],
   );
 
   // Read current pool tick so the UI can validate order side + show spot.
   useEffect(() => {
     let cancelled = false;
-    if (!publicClient || !key || !POOL_MANAGER_ADDRESS) return;
-    readElysiumPoolState(publicClient, POOL_MANAGER_ADDRESS, computePoolId(key)).then((s) => {
+    if (!publicClient || !key || !poolManager) return;
+    readElysiumPoolState(publicClient, poolManager, computePoolId(key)).then((s) => {
       if (!cancelled) setCurrentTick(s?.tick);
     });
     return () => {
@@ -115,7 +117,7 @@ export function useLimitOrders(token: Address | undefined, quoteAsset: Address |
       setOrders([]);
       return;
     }
-    const stored = loadOrders(account).filter((o) => !token || o.token.toLowerCase() === token.toLowerCase());
+    const stored = loadOrders(account, CHAIN_ID).filter((o) => !token || o.token.toLowerCase() === token.toLowerCase());
     const live = await Promise.all(
       stored.map(async (o): Promise<LiveOrder> => {
         let remainingLiquidity = 0n;
@@ -167,13 +169,13 @@ export function useLimitOrders(token: Address | undefined, quoteAsset: Address |
     async (side: LimitSide, priceStr: string, amountStr: string) => {
       setError(undefined);
       setTxHash(undefined);
-      if (!token || !quoteAsset || !hook || !key || !account || !publicClient) return;
+      if (!token || !qa || !hook || !key || !account || !publicClient) return;
       try {
         const price = Number(priceStr);
         const amount = parseUnits(amountStr || "0", 18);
         if (!(price > 0) || amount <= 0n) throw new Error("Enter a price and amount");
 
-        const tokIs0 = tokenIsCurrency0(token, quoteAsset);
+        const tokIs0 = tokenIsCurrency0(token, qa);
         // Provided currency: token on a sell, quote on a buy.
         const providedIsCurrency0 = side === "sell" ? tokIs0 : !tokIs0;
         const zeroForOne = providedIsCurrency0;
@@ -199,7 +201,7 @@ export function useLimitOrders(token: Address | undefined, quoteAsset: Address |
           : liquidityForAmount1(amount, sqrtA, sqrtB);
         if (liquidity <= 0n) throw new Error("Amount too small for a limit order at this price.");
 
-        const inputCurrency = side === "sell" ? token : quoteAsset;
+        const inputCurrency = side === "sell" ? token : qa;
         // The hook pulls the input currency directly (ERC-20 approve to the hook).
         const allowance = (await publicClient.readContract({
           address: inputCurrency,
@@ -249,7 +251,7 @@ export function useLimitOrders(token: Address | undefined, quoteAsset: Address |
           const order: StoredOrder = {
             epoch: epoch.toString(),
             token,
-            quoteAsset,
+            quoteAsset: qa,
             hook,
             tickLower,
             zeroForOne,
@@ -257,8 +259,8 @@ export function useLimitOrders(token: Address | undefined, quoteAsset: Address |
             priceLabel: priceStr,
             createdAt: Math.floor(Date.now() / 1000),
           };
-          const existing = loadOrders(account).filter((o) => o.epoch !== order.epoch || o.hook !== order.hook);
-          saveOrders(account, [order, ...existing]);
+          const existing = loadOrders(account, CHAIN_ID).filter((o) => o.epoch !== order.epoch || o.hook !== order.hook);
+          saveOrders(account, CHAIN_ID, [order, ...existing]);
         }
         setPhase("success");
         await refresh();
@@ -267,7 +269,7 @@ export function useLimitOrders(token: Address | undefined, quoteAsset: Address |
         setPhase("error");
       }
     },
-    [token, quoteAsset, hook, key, account, publicClient, currentTick, writeContractAsync, send, refresh],
+    [token, qa, hook, key, account, publicClient, currentTick, writeContractAsync, send, refresh, CHAIN_ID],
   );
 
   const cancel = useCallback(
