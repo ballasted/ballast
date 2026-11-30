@@ -14,6 +14,7 @@ import { useAssets } from "@/hooks/useAssets";
 import { useMyRoundups } from "@/hooks/useMyRoundups";
 import { isRetiredToken } from "@/lib/contracts";
 import { activeChain } from "@/lib/chain";
+import { tokenHref } from "@/lib/chains/registry";
 import { CopyAddress } from "@/components/app/CopyAddress";
 import { formatUsd, formatBackingPerToken, formatTokenAmount, shortAddress } from "@/lib/format";
 import type { Project } from "@/hooks/useProjects";
@@ -181,7 +182,7 @@ function HoldingRow({ h }: { h: Holding }) {
       ? Number((h.marketValueUsd * 10n ** 18n) / h.backingValueUsd) / 1e18
       : null;
   return (
-    <Link href={`/app/token/${p.token}`} className="card card-hover flex items-center justify-between gap-3 p-4">
+    <Link href={tokenHref(p.token, p.chainId)} className="card card-hover flex items-center justify-between gap-3 p-4">
       <div className="flex min-w-0 items-center gap-3">
         <AssetDisc symbol={p.symbol} size={32} />
         <div className="min-w-0">
@@ -215,7 +216,7 @@ function LaunchRow({ p }: { p: Project }) {
   const { assets: registry, isLoading: registryLoading } = useAssets();
   const backingAsset = (p.backing?.assets as unknown as { asset: `0x${string}` }[] | undefined)?.[0];
   return (
-    <Link href={`/app/token/${p.token}`} className="card card-hover flex items-center justify-between gap-3 p-4">
+    <Link href={tokenHref(p.token, p.chainId)} className="card card-hover flex items-center justify-between gap-3 p-4">
       <div className="flex min-w-0 items-center gap-3">
         <AssetDisc symbol={p.symbol} size={32} />
         <div className="min-w-0">

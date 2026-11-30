@@ -2,11 +2,9 @@
 
 import { useAccount, useReadContracts } from "wagmi";
 import { erc20Abi } from "@/lib/abis";
-import { activeChain } from "@/lib/chain";
 import { isHiddenToken } from "@/lib/contracts";
-import { useProjects, type Project } from "./useProjects";
-
-const CHAIN_ID = activeChain.id;
+import { type Project } from "./useProjects";
+import { useAllProjects } from "./useElysiumProjects";
 
 export type Holding = {
   project: Project;
@@ -21,13 +19,15 @@ export type Holding = {
  *  where the wallet is the creator. */
 export function usePortfolio() {
   const { address: account, isConnected } = useAccount();
-  const { projects, isLoading: projLoading, isConfigured } = useProjects();
+  const { projects, isLoading: projLoading, isConfigured } = useAllProjects();
 
-  // balanceOf(token, account) for every launched token.
+  // balanceOf(token, account) for every launched token, on the token's OWN chain —
+  // the portfolio spans both chains, so each read is tagged with p.chainId and wagmi
+  // routes it to the right upstream.
   const balRes = useReadContracts({
     allowFailure: true,
     contracts: account
-      ? projects.map((p) => ({ address: p.token, abi: erc20Abi, functionName: "balanceOf", args: [account], chainId: CHAIN_ID }) as const)
+      ? projects.map((p) => ({ address: p.token, abi: erc20Abi, functionName: "balanceOf", args: [account], chainId: p.chainId }) as const)
       : [],
     query: { enabled: Boolean(account) && projects.length > 0 },
   });

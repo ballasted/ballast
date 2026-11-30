@@ -13,6 +13,7 @@ import { formatUsd, shortAddress } from "@/lib/format";
 import { marketCapUsd, marketCapSupply } from "@/lib/market";
 import { cn } from "@/lib/cn";
 import { isPriorPinnedToken } from "@/components/app/token/ProtocolTokenNotice";
+import { DEFAULT_CHAIN_ID, getChainConfig, tokenHref } from "@/lib/chains/registry";
 
 type BackingAssetView = { asset: `0x${string}` };
 
@@ -24,7 +25,9 @@ type BackingAssetView = { asset: `0x${string}` };
 // five" rule for this one case (Top Movers already had the same real data;
 // this just brings it to every card).
 export function ProjectCard({ project }: { project: Project }) {
-  const { symbol, name, backing, token, metadataURI, hasPool, marketPriceUsd, quoteAssets } = project;
+  const { symbol, name, backing, token, metadataURI, hasPool, marketPriceUsd, quoteAssets, chainId } = project;
+  const offDefaultChain = chainId !== DEFAULT_CHAIN_ID;
+  const chainLabel = getChainConfig(chainId).name;
   const { meta } = useProjectMeta(metadataURI);
   // Denylisted tokens still appear (ticker + address, still link to the token
   // page) but their project-supplied metadata is withheld — no logo, no name.
@@ -48,8 +51,8 @@ export function ProjectCard({ project }: { project: Project }) {
   const migrated = isPriorPinnedToken(token);
 
   return (
-    <Link href={`/app/token/${token}`} className="card card-hover group flex h-full flex-col overflow-hidden">
-      <CardMedia logo={logo} symbol={symbol} />
+    <Link href={tokenHref(token, chainId)} className="card card-hover group flex h-full flex-col overflow-hidden">
+      <CardMedia logo={logo} symbol={symbol} chainLabel={offDefaultChain ? chainLabel : undefined} />
 
       <div className="flex flex-1 flex-col p-4">
         <div className="min-w-0">
@@ -81,11 +84,14 @@ export function ProjectCard({ project }: { project: Project }) {
 // Media band: the project logo, full-bleed, nothing overlaid on it. Falls back
 // to a branded initials plate when there's no image (or it fails / is
 // withheld), so a card is never a broken image and never a bare grey box.
-function CardMedia({ logo, symbol }: { logo?: string; symbol?: string }) {
+function CardMedia({ logo, symbol, chainLabel }: { logo?: string; symbol?: string; chainLabel?: string }) {
   const [failed, setFailed] = useState(false);
   const showImg = Boolean(logo) && !failed;
   return (
     <div className="relative aspect-square w-full overflow-hidden border-b border-border bg-surface-raised">
+      {chainLabel ? (
+        <span className="absolute left-2 top-2 z-10 chip chip-neutral bg-bg/80 backdrop-blur">{chainLabel}</span>
+      ) : null}
       {showImg ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
