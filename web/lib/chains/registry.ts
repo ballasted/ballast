@@ -1,4 +1,5 @@
 import type { Address, Chain } from "viem";
+import { bsc } from "viem/chains";
 import { robinhoodChain, elysiumChain } from "../chainProfile";
 import { ELYSIUM_DEFAULTS } from "../contracts";
 
@@ -23,13 +24,19 @@ import { ELYSIUM_DEFAULTS } from "../contracts";
 // constants in lib/contracts.ts to be registry-resolved is the next step.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type ChainId = 4663 | 99901;
+export type ChainId = 4663 | 99901 | 56;
 
 export const DEFAULT_CHAIN_ID: ChainId = 4663;
 /** The gen-4 (Robinhood) chain id — the default chain. */
 export const ROBINHOOD_CHAIN_ID: ChainId = 4663;
-/** The gen-5 (Elysium) chain id — the only gen-5 chain. */
+/** The gen-5 (Elysium) chain id. */
 export const ELYSIUM_CHAIN_ID: ChainId = 99901;
+/** BNB Chain (EVM). Registered + selectable, but its Ballast contracts are not yet
+ *  deployed (addresses empty) → the create Launch button is disabled until then. */
+export const BNB_CHAIN_ID: ChainId = 56;
+/** Non-EVM Solana network key (not a wagmi chain id). */
+export const SOLANA_NETWORK = "solana" as const;
+export type NetworkId = ChainId | typeof SOLANA_NETWORK;
 
 /** How a chain's v4 UniversalRouter wants its ExactInputSingle params encoded.
  *  Robinhood AND Elysium both use the `minHopPriceX36` fork struct — Elysium's
@@ -149,32 +156,58 @@ const ELYSIUM_CONFIG: ChainConfig = {
   indexerStartBlock: 3085053,
 };
 
+// BNB Chain — EVM (chain 56), registered + selectable, but the Ballast stack on
+// PancakeSwap v4 is NOT deployed yet, so every core address is empty (envAddr → the
+// optional 56-suffixed overrides Rizky fills in post-deploy) and the create Launch
+// button stays disabled until then. Shown with a "beta" tag like Elysium.
+const BNB_CONFIG: ChainConfig = {
+  id: 56,
+  chain: bsc,
+  generation: 5,
+  label: "beta",
+  name: "BNB Chain",
+  nativeSymbol: "BNB",
+  quoteSymbol: "WBNB",
+  explorerUrl: "https://bscscan.com",
+  caipNetworkId: "eip155:56",
+  logo: "/chain/bnb.svg",
+  publicRpcUrl: process.env.NEXT_PUBLIC_RPC_URL_56 || "https://bsc-dataseed.binance.org",
+  swapEncoding: "robinhood-fork",
+  fee: { kind: "creator-picked", minBps: 100, maxBps: 1000, fixedForever: true },
+  features: { limitOrders: false, creatorFund: false, treasury: false, stockPairs: false },
+  addresses: {
+    factory: envAddr("NEXT_PUBLIC_FACTORY_ADDRESS_56"),
+    hook: envAddr("NEXT_PUBLIC_V4_HOOK_ADDRESS_56"),
+    seeder: envAddr("NEXT_PUBLIC_SEEDER_ADDRESS_56"),
+    poolManager: envAddr("NEXT_PUBLIC_POOL_MANAGER_ADDRESS_56"),
+    universalRouter: envAddr("NEXT_PUBLIC_UNIVERSAL_ROUTER_ADDRESS_56"),
+    wrappedNative: envAddr("NEXT_PUBLIC_WBNB_ADDRESS_56"),
+  },
+};
+
 export const CHAINS: Record<ChainId, ChainConfig> = {
   4663: ROBINHOOD_CONFIG,
   99901: ELYSIUM_CONFIG,
+  56: BNB_CONFIG,
 };
 
 /** Ordered for the network picker (default chain first). */
-export const CHAIN_LIST: ChainConfig[] = [ROBINHOOD_CONFIG, ELYSIUM_CONFIG];
+export const CHAIN_LIST: ChainConfig[] = [ROBINHOOD_CONFIG, ELYSIUM_CONFIG, BNB_CONFIG];
 
-// ── Coming-soon networks (display-only) ──────────────────────────────────────
-// Solana and BNB Chain are announced in the network picker but NOT yet functional
-// (non-EVM / in progress), so they are deliberately NOT ChainConfigs and are not
-// registered with wagmi — the picker renders them disabled with their own logo and
-// a "live today — still building" note, and selecting one is a no-op. When each is
-// ready it graduates to a real ChainConfig in CHAIN_LIST.
-export type ComingSoonChain = {
-  key: "solana" | "bnb";
-  name: string;
-  /** Short English note shown on the disabled picker entry. */
-  note: string;
-  logo: string;
-};
+// ── Solana (non-EVM) ─────────────────────────────────────────────────────────
+// Solana is SELECTABLE in the picker (its own wallet adapter, not wagmi) but its
+// launch program/Meteora integration isn't built yet, so the create Launch button
+// stays disabled. It is NOT a wagmi ChainConfig (non-EVM). Shown with a "beta" tag.
+export const SOLANA_NETWORK_INFO = {
+  key: SOLANA_NETWORK,
+  name: "Solana",
+  label: "beta",
+  logo: "/chain/solana.svg",
+  explorerUrl: "https://solscan.io",
+} as const;
 
-export const COMING_SOON_CHAINS: ComingSoonChain[] = [
-  { key: "solana", name: "Solana", note: "Live today — still building", logo: "/chain/solana.svg" },
-  { key: "bnb", name: "BNB Chain", note: "Live today — still building", logo: "/chain/bnb.svg" },
-];
+/** Short note shown while a network is announced-but-launch-disabled. */
+export const BUILDING_NOTE = "Live today — still building";
 
 // ── Logo resolution ──────────────────────────────────────────────────────────
 // A chain's official logo lives in exactly one place: the file under
@@ -206,7 +239,7 @@ export function isRoundLogo(id: number | string): boolean {
 }
 
 export function isSupportedChainId(id: number): id is ChainId {
-  return id === 4663 || id === 99901;
+  return id === 4663 || id === 99901 || id === 56;
 }
 
 /** The chain config for an id, defaulting to Robinhood for anything unknown. */
@@ -215,8 +248,8 @@ export function getChainConfig(id: number | undefined): ChainConfig {
 }
 
 /** URL slug ↔ chain id, for chain-scoped routes like /token/elysium/0x… */
-export const CHAIN_SLUGS: Record<ChainId, string> = { 4663: "robinhood", 99901: "elysium" };
-const SLUG_TO_ID: Record<string, ChainId> = { robinhood: 4663, elysium: 99901 };
+export const CHAIN_SLUGS: Record<ChainId, string> = { 4663: "robinhood", 99901: "elysium", 56: "bnb" };
+const SLUG_TO_ID: Record<string, ChainId> = { robinhood: 4663, elysium: 99901, bnb: 56 };
 export function chainIdFromSlug(slug: string | undefined): ChainId | undefined {
   return slug ? SLUG_TO_ID[slug.toLowerCase()] : undefined;
 }

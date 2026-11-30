@@ -11,7 +11,9 @@ import {
   CHAIN_SLUGS,
   getServerRpcUrl,
   tokenHref,
-  COMING_SOON_CHAINS,
+  SOLANA_NETWORK_INFO,
+  BNB_CHAIN_ID,
+  logoForChain,
 } from "./registry";
 
 describe("chain registry", () => {
@@ -19,7 +21,7 @@ describe("chain registry", () => {
     expect(DEFAULT_CHAIN_ID).toBe(4663);
     expect(CHAINS[4663].generation).toBe(4);
     expect(CHAINS[99901].generation).toBe(5);
-    expect(CHAIN_LIST.map((c) => c.id)).toEqual([4663, 99901]);
+    expect(CHAIN_LIST.map((c) => c.id)).toEqual([4663, 99901, 56]);
   });
 
   it("carries the correct per-chain product differences", () => {
@@ -90,12 +92,31 @@ describe("chain registry", () => {
     expect(tokenHref(addr, 1)).toBe(`/app/token/${addr}`);
   });
 
-  it("announces Solana + BNB as coming-soon (display-only, not real chains)", () => {
-    expect(COMING_SOON_CHAINS.map((c) => c.key)).toEqual(["solana", "bnb"]);
-    for (const c of COMING_SOON_CHAINS) {
-      expect(c.note.toLowerCase()).toContain("building");
-      // They are NOT registered chains — selecting one must be impossible.
-      expect(isSupportedChainId(Number(c.key))).toBe(false);
-    }
+  it("registers BNB (56) as a real EVM chain with empty (not-yet-deployed) addresses", () => {
+    expect(BNB_CHAIN_ID).toBe(56);
+    expect(isSupportedChainId(56)).toBe(true);
+    const bnb = getChainConfig(56);
+    expect(bnb.name).toBe("BNB Chain");
+    expect(bnb.label).toBe("beta");
+    expect(bnb.nativeSymbol).toBe("BNB");
+    // Ballast stack not deployed on BNB yet → no core addresses.
+    expect(bnb.addresses.factory).toBeUndefined();
+    expect(bnb.addresses.hook).toBeUndefined();
+    expect(CHAIN_LIST.map((c) => c.id)).toEqual([4663, 99901, 56]);
+    expect(chainIdFromSlug("bnb")).toBe(56);
+  });
+
+  it("exposes Solana as a non-EVM selectable network (not a wagmi chain)", () => {
+    expect(SOLANA_NETWORK_INFO.key).toBe("solana");
+    expect(SOLANA_NETWORK_INFO.label).toBe("beta");
+    // Solana is NOT an EVM chain id.
+    expect(isSupportedChainId(Number("solana"))).toBe(false);
+  });
+
+  it("resolves a logo for every network", () => {
+    expect(logoForChain(4663)).toContain("robinhood");
+    expect(logoForChain(99901)).toContain("elysium");
+    expect(logoForChain(56)).toContain("bnb");
+    expect(logoForChain("solana")).toContain("solana");
   });
 });
