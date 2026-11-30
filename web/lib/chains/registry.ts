@@ -152,6 +152,24 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
 /** Ordered for the network picker (default chain first). */
 export const CHAIN_LIST: ChainConfig[] = [ROBINHOOD_CONFIG, ELYSIUM_CONFIG];
 
+// ── Coming-soon networks (display-only) ──────────────────────────────────────
+// Solana and BNB Chain are announced in the network picker but NOT yet functional
+// (non-EVM / in progress), so they are deliberately NOT ChainConfigs and are not
+// registered with wagmi — the picker renders them disabled with their own logo and
+// a "live today — still building" note, and selecting one is a no-op. When each is
+// ready it graduates to a real ChainConfig in CHAIN_LIST.
+export type ComingSoonChain = {
+  key: "solana" | "bnb";
+  name: string;
+  /** Short English note shown on the disabled picker entry. */
+  note: string;
+};
+
+export const COMING_SOON_CHAINS: ComingSoonChain[] = [
+  { key: "solana", name: "Solana", note: "Live today — still building" },
+  { key: "bnb", name: "BNB Chain", note: "Live today — still building" },
+];
+
 export function isSupportedChainId(id: number): id is ChainId {
   return id === 4663 || id === 99901;
 }

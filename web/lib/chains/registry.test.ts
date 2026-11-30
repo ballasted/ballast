@@ -3,11 +3,15 @@ import {
   CHAINS,
   CHAIN_LIST,
   DEFAULT_CHAIN_ID,
+  ROBINHOOD_CHAIN_ID,
+  ELYSIUM_CHAIN_ID,
   getChainConfig,
   isSupportedChainId,
   chainIdFromSlug,
   CHAIN_SLUGS,
   getServerRpcUrl,
+  tokenHref,
+  COMING_SOON_CHAINS,
 } from "./registry";
 
 describe("chain registry", () => {
@@ -67,5 +71,31 @@ describe("chain registry", () => {
     // With no RPC_UPSTREAM_URL_* and no RPC_UPSTREAM_URL, each chain uses its public RPC.
     expect(getServerRpcUrl(4663)).toContain("robinhood");
     expect(getServerRpcUrl(99901)).toContain("elysium");
+  });
+
+  it("exposes the named chain ids", () => {
+    expect(ROBINHOOD_CHAIN_ID).toBe(4663);
+    expect(ELYSIUM_CHAIN_ID).toBe(99901);
+    expect(DEFAULT_CHAIN_ID).toBe(ROBINHOOD_CHAIN_ID);
+  });
+
+  it("builds chain-scoped token hrefs only for non-default chains", () => {
+    const addr = "0x1111111111111111111111111111111111111111";
+    // Default chain (Robinhood) keeps the bare route so existing links are unchanged.
+    expect(tokenHref(addr, 4663)).toBe(`/app/token/${addr}`);
+    expect(tokenHref(addr)).toBe(`/app/token/${addr}`);
+    // Elysium is chain-scoped.
+    expect(tokenHref(addr, 99901)).toBe(`/app/token/elysium/${addr}`);
+    // Unknown chain falls back to the bare route.
+    expect(tokenHref(addr, 1)).toBe(`/app/token/${addr}`);
+  });
+
+  it("announces Solana + BNB as coming-soon (display-only, not real chains)", () => {
+    expect(COMING_SOON_CHAINS.map((c) => c.key)).toEqual(["solana", "bnb"]);
+    for (const c of COMING_SOON_CHAINS) {
+      expect(c.note.toLowerCase()).toContain("building");
+      // They are NOT registered chains — selecting one must be impossible.
+      expect(isSupportedChainId(Number(c.key))).toBe(false);
+    }
   });
 });
