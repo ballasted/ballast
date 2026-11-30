@@ -13,6 +13,16 @@ with only the existing env vars set**.
 ## Status legend
 ✅ done · 🟡 partial / foundation landed · ⬜ not started
 
+## Build status — updated (one-app refactor shipped on `feat/gen5-elysium`)
+Steps **1–8 and 11 are DONE** and committed (5 commits from `367b8ea`→`a82464e`),
+with `tsc` + 308 web tests + a full production `next build` green and the Robinhood
+path unchanged. Steps **9 (indexer) and 10 (TG bot)** are code-complete (indexer
+`ponder codegen` + `tsc` pass) and only need a DB/runtime to run. Step **12 (deploy)**
+is human-owed (preview → promote; never `--prod` from the agent).
+Also added at the user's request: **Solana + BNB Chain** appear in the network picker
+as disabled "live today — still building" entries (display-only, each with its own
+logo; not registered chains, selecting one is a no-op).
+
 ## What's landed (foundation)
 - ✅ **Chain registry** — `web/lib/chains/registry.ts`: runtime map `chainId → ChainConfig`
   (chain def, generation, label, native/quote symbol, explorer, core addresses, **fee model**,
