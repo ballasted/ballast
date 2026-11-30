@@ -2,16 +2,18 @@ import "server-only";
 import { createPublicClient, http, type Address } from "viem";
 import { ballastFactoryAbi } from "@/lib/abis";
 import { FACTORY_ADDRESSES } from "@/lib/contracts";
-import { activeChain, profile } from "@/lib/chainProfile";
+import { activeChain } from "@/lib/chainProfile";
+import { getServerRpcUrl } from "@/lib/chains/registry";
 
 // Server-side chain reads for the API routes (trending, analytics). Enumerates the
 // multi-factory launch union the SAME way useProjects/heroStats do, so every
 // server-derived total reconciles with what Discover lists. Single source of the
 // viem client + chain def for server routes.
 //
-// Chain-aware: resolves the active chain (robinhood | elysium) from the profile, so
-// an Elysium deployment reads Elysium. RPC_UPSTREAM_URL overrides the default.
-const RPC = process.env.RPC_UPSTREAM_URL || profile.publicRpcUrl;
+// Chain-aware: the upstream RPC resolves PER CHAIN via the registry —
+// RPC_UPSTREAM_URL_<id>, with the legacy RPC_UPSTREAM_URL kept as the 4663 fallback
+// so production keeps working before the per-chain var is added.
+const RPC = getServerRpcUrl(activeChain.id);
 
 const chain = activeChain;
 

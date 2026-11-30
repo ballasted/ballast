@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { getServerRpcUrl, getChainConfig, DEFAULT_CHAIN_ID } from "@/lib/chains/registry";
 
 // Server-side JSON-RPC proxy. The dedicated (Alchemy) endpoint lives ONLY here as
 // RPC_UPSTREAM_URL — never NEXT_PUBLIC_ — so its key is never in the browser
@@ -6,21 +7,34 @@ import { NextRequest } from "next/server";
 // sits in front of it (Referer is trivially spoofed), so we don't ship one.
 //
 // The browser's wagmi transport points at this same-origin route; if the proxy
-// errors, the client transport falls back to the public Robinhood RPC (see
+// errors, the client transport falls back to the chain's public RPC (see
 // lib/wagmi.ts), so a proxy outage degrades to rate-limited reads, never to none.
 // The raw request body is passed through unchanged so batched (array) JSON-RPC
 // payloads — which Multicall3 batching produces — work as-is.
+//
+// CHAIN-AWARE (one app, two chains): an optional `?chainId=` selects which chain's
+// upstream to proxy, resolved via lib/chains/registry getServerRpcUrl
+// (RPC_UPSTREAM_URL_<id>, with the legacy RPC_UPSTREAM_URL kept as the 4663
+// fallback). With NO query param it resolves the default chain (4663), so the
+// existing Robinhood behaviour is byte-identical.
 export const runtime = "nodejs";
-
-const PUBLIC_RPC = "https://rpc.mainnet.chain.robinhood.com";
 
 // Cap upstream time so a hung upstream becomes a fast 504 the client transport can
 // fall through on — a silent hang here is exactly what timed out receipt polling.
 const UPSTREAM_TIMEOUT_MS = 12_000;
 
-function upstreamUrl(): { url: string; dedicated: boolean } {
-  const dedicated = process.env.RPC_UPSTREAM_URL;
-  return dedicated ? { url: dedicated, dedicated: true } : { url: PUBLIC_RPC, dedicated: false };
+function chainIdFromReq(req: NextRequest): number {
+  const raw = req.nextUrl.searchParams.get("chainId");
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) ? n : DEFAULT_CHAIN_ID;
+}
+
+function upstreamUrl(chainId: number): { url: string; dedicated: boolean } {
+  const url = getServerRpcUrl(chainId);
+  // "dedicated" (for logging) = resolved to something other than the chain's free
+  // public RPC. Keeps the "PUBLIC-FALLBACK" warning meaningful per chain.
+  const dedicated = url !== getChainConfig(chainId).publicRpcUrl;
+  return { url, dedicated };
 }
 
 // Best-effort method summary for logs — never the full body (batched multicalls
@@ -40,7 +54,7 @@ function summarizeMethods(body: string): string {
 }
 
 export async function POST(req: NextRequest) {
-  const { url, dedicated } = upstreamUrl();
+  const { url, dedicated } = upstreamUrl(chainIdFromReq(req));
   const body = await req.text();
   const started = Date.now();
   const ac = new AbortController();
@@ -83,8 +97,8 @@ export async function POST(req: NextRequest) {
 // whether the proxy reaches its upstream and which upstream it is using. Returns
 // the live block number so "is /api/rpc working in production" is a one-click
 // answer.
-export async function GET() {
-  const { url, dedicated } = upstreamUrl();
+export async function GET(req: NextRequest) {
+  const { url, dedicated } = upstreamUrl(chainIdFromReq(req));
   const started = Date.now();
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), UPSTREAM_TIMEOUT_MS);
