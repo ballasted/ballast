@@ -11,7 +11,7 @@ import { useQuoteAssets } from "@/hooks/useQuoteAssets";
 import { useLaunchRunner, type LaunchParams } from "@/hooks/useLaunchRunner";
 import { useLaunchRunnerV5, type LaunchParamsV5 } from "@/hooks/useLaunchRunnerV5";
 import { useFeeRouterLaunchRunner, type FeeSplitBps } from "@/hooks/useFeeRouterLaunchRunner";
-import { createChainInfo } from "@/lib/create/capabilities";
+import { createChainInfo, type CreateChainInfo } from "@/lib/create/capabilities";
 import {
   ROBINHOOD_CHAIN_ID,
   ELYSIUM_CHAIN_ID,
@@ -493,17 +493,22 @@ export function CreateFlow({
               setRouterSplit((prev) => ({ ...prev, ...bps, parentBurnBps: 0, parent: undefined }))
             }
           />
-          <LaunchTemplates
-            assets={assets}
-            quoteOptions={quoteOptions}
-            feeRouterActive={isFeeRouterFactoryConfigured}
-            feeRouterV2Active={isFeeRouterV2Active}
-            setQuoteAssets={setQuoteAssets}
-            setMode={setMode}
-            setAssetAddr={setAssetAddr}
-            setNoticeDays={setNoticeDays}
-            setRouterSplit={setRouterSplit}
-          />
+          {/* Template cards pair against stock/RWA assets (NVDA, SGOV, …) and set a
+              gen-4 treasury + fee split — all Robinhood-only. Hidden on chains
+              without that capability rather than offering a launch they can't take. */}
+          {cap.stockPairs && (
+            <LaunchTemplates
+              assets={assets}
+              quoteOptions={quoteOptions}
+              feeRouterActive={isFeeRouterFactoryConfigured}
+              feeRouterV2Active={isFeeRouterV2Active}
+              setQuoteAssets={setQuoteAssets}
+              setMode={setMode}
+              setAssetAddr={setAssetAddr}
+              setNoticeDays={setNoticeDays}
+              setRouterSplit={setRouterSplit}
+            />
+          )}
           <section className="card space-y-4 p-5">
             <LogoUploader symbol={symbolClean} logoUri={logoUri} setLogoUri={setLogoUri} />
 
@@ -841,11 +846,8 @@ export function CreateFlow({
             // (Solana) — so launching is disabled. No call is ever built.
             <div className="space-y-2">
               <button className="btn-primary w-full" disabled>
-                {info.isSolana ? "Launching on Solana soon" : `Launching on ${info.name} soon`}
+                {info.isSolana ? "Launching on Solana soon." : `Launching on ${info.name} soon.`}
               </button>
-              <p className="text-center text-xs text-text-faint">
-                {info.name} is live today — we&apos;re still building the launch here.
-              </p>
             </div>
           ) : miniApp ? (
             <MiniAppPrimaryAction
@@ -899,6 +901,9 @@ export function CreateFlow({
         <div className="hidden min-w-0 lg:block">
           <MotionSection className="lg:sticky lg:top-20">
             <PreviewCard
+              info={info}
+              creatorFeePct={creatorFeePct}
+              v5Split={v5Split}
               name={name.trim()}
               symbol={symbolClean}
               category={category}
@@ -923,6 +928,7 @@ export function CreateFlow({
       </div>
 
       <MobilePreviewSheet
+        info={info}
         symbol={symbolClean}
         logoUri={logoUri}
         backed={backed}
@@ -931,6 +937,9 @@ export function CreateFlow({
         miniApp={miniApp}
       >
         <PreviewCard
+          info={info}
+          creatorFeePct={creatorFeePct}
+          v5Split={v5Split}
           name={name.trim()}
           symbol={symbolClean}
           category={category}
@@ -954,6 +963,9 @@ export function CreateFlow({
 
       {confirmOpen && (
         <ConfirmModal
+          info={info}
+          creatorFeePct={creatorFeePct}
+          v5Split={v5Split}
           name={name.trim()}
           symbol={symbolClean}
           backed={backed}
@@ -1084,6 +1096,9 @@ function UnbackedOpening() {
 
 // ── Live preview card ─────────────────────────────────────────────────────────
 function PreviewCard(p: {
+  info: CreateChainInfo;
+  creatorFeePct: number;
+  v5Split: Gen5Split;
   name: string; symbol: string; category: string; logoUri: string;
   backed: boolean; selected?: AllowedAsset; amount: string;
   preview: { usd: bigint; perToken: bigint } | null;
@@ -1098,6 +1113,13 @@ function PreviewCard(p: {
   quoteCandidates: QuoteAssetCandidate[];
   assets: AllowedAsset[];
 }) {
+  // Robinhood (gen-4) is the only chain with a live pre-launch opening valuation
+  // (fixed UNBACKED_TICK in WETH) + stock pairing + the gen-4 fee buckets. Every
+  // other chain shows chain-native values from the registry — never ETH/WETH/NVDA
+  // defaults, and never an invented number where no on-chain source exists.
+  // Keyed on networkId (NOT chainId): Solana's placeholder chainId is Robinhood's,
+  // so a chainId check would wrongly render the gen-4 ETH preview for Solana.
+  const rh = p.info.networkId === ROBINHOOD_CHAIN_ID;
   return (
     <section className="card-raised overflow-hidden">
       <div className="flex items-center gap-3 border-b border-border p-4">
@@ -1125,7 +1147,11 @@ function PreviewCard(p: {
                 ? p.preview
                   ? formatBackingPerToken(p.preview.perToken)
                   : "—"
-                : fmtEthFdv(p.openFdv?.fdvWeth);
+                : rh
+                  ? fmtEthFdv(p.openFdv?.fdvWeth)
+                  : // No deployed pre-launch opening-price source off Robinhood — the
+                    // price is set when the pool is seeded at graduation. Never invent one.
+                    "—";
               return (
                 <span key={v} className="anim-fade inline-block">
                   {v}
@@ -1137,10 +1163,14 @@ function PreviewCard(p: {
             <div className="metric-secondary mt-0.5">
               {p.preview ? `${formatUsd(p.preview.usd, { compact: true })} treasury across 1B tokens` : "enter a treasury amount"}
             </div>
-          ) : (
+          ) : rh ? (
             <div className="metric-secondary mt-0.5 tabular-nums">
+              {/* USD only when there IS a price source (the ETH/USD feed). Off Robinhood
+                  there's no feed, so no USD line — never the ETH price on another chain. */}
               {fmtUsdApprox(p.openFdv?.fdvUsd) ? `${fmtUsdApprox(p.openFdv?.fdvUsd)} · moves with ETH` : "priced in WETH · moves with ETH"}
             </div>
+          ) : (
+            <div className="metric-secondary mt-0.5">Set at launch</div>
           )}
         </div>
 
@@ -1149,35 +1179,48 @@ function PreviewCard(p: {
             stock's own units: (opening FDV in USD) ÷ (its live oracle USD price)
             ÷ 1B supply. The opening FDV itself never moves with this pick — only
             the units it's expressed in do. */}
-        {p.quoteAssets.length > 0 && (
-          <PreviewRow label="Pairing">
-            <span className="inline-flex items-center gap-1.5">
-              {p.quoteAssets.map((addr) => {
-                const c = p.quoteCandidates.find((x) => x.address.toLowerCase() === addr.toLowerCase());
-                const sym = c?.symbol ?? shortAddress(addr);
+        {rh ? (
+          <>
+            {p.quoteAssets.length > 0 && (
+              <PreviewRow label="Pairing">
+                <span className="inline-flex items-center gap-1.5">
+                  {p.quoteAssets.map((addr) => {
+                    const c = p.quoteCandidates.find((x) => x.address.toLowerCase() === addr.toLowerCase());
+                    const sym = c?.symbol ?? shortAddress(addr);
+                    return (
+                      <span key={addr} title={sym}>
+                        <AssetDisc identity={{ status: "recognized", symbol: sym }} size={18} />
+                      </span>
+                    );
+                  })}
+                </span>
+              </PreviewRow>
+            )}
+            {p.quoteAssets
+              .filter((addr) => !WETH_ADDRESS || addr.toLowerCase() !== WETH_ADDRESS.toLowerCase())
+              .map((addr) => {
+                const asset = p.assets.find((a) => a.address.toLowerCase() === addr.toLowerCase());
+                if (!asset?.price || !asset.priceDecimals || !p.openFdv?.fdvUsd) return null;
+                const stockUsd = Number(asset.price) / 10 ** asset.priceDecimals;
+                if (stockUsd <= 0) return null;
+                const implied = p.openFdv.fdvUsd / stockUsd / SUPPLY_WHOLE;
                 return (
-                  <span key={addr} title={sym}>
-                    <AssetDisc identity={{ status: "recognized", symbol: sym }} size={18} />
-                  </span>
+                  <PreviewRow key={addr} label={`Opens at (${asset.symbol ?? "asset"})`}>
+                    {implied.toLocaleString("en", { maximumSignificantDigits: 3 })} {asset.symbol}
+                  </PreviewRow>
                 );
               })}
+          </>
+        ) : (
+          // Off Robinhood the pool pairs only against the chain's wrapped native —
+          // no stock/RWA quote, so no "Opens at (NVDA)" row. Icon + symbol from the registry.
+          <PreviewRow label="Pairing">
+            <span className="inline-flex items-center gap-1.5">
+              <ChainLogo chainId={p.info.isSolana ? "solana" : p.info.chainId} size={18} />
+              {p.info.quoteSymbol}
             </span>
           </PreviewRow>
         )}
-        {p.quoteAssets
-          .filter((addr) => !WETH_ADDRESS || addr.toLowerCase() !== WETH_ADDRESS.toLowerCase())
-          .map((addr) => {
-            const asset = p.assets.find((a) => a.address.toLowerCase() === addr.toLowerCase());
-            if (!asset?.price || !asset.priceDecimals || !p.openFdv?.fdvUsd) return null;
-            const stockUsd = Number(asset.price) / 10 ** asset.priceDecimals;
-            if (stockUsd <= 0) return null;
-            const implied = p.openFdv.fdvUsd / stockUsd / SUPPLY_WHOLE;
-            return (
-              <PreviewRow key={addr} label={`Opens at (${asset.symbol ?? "asset"})`}>
-                {implied.toLocaleString("en", { maximumSignificantDigits: 3 })} {asset.symbol}
-              </PreviewRow>
-            );
-          })}
 
         {/* Treasury composition */}
         {p.backed && (
@@ -1206,13 +1249,25 @@ function PreviewCard(p: {
           </PreviewRow>
         )}
 
-        <FeeSplitBlock
-          fee={p.feeSplit}
-          loading={p.feeLoading}
-          configured={p.feeConfigured}
-          router={p.routerSplit}
-          isV2={p.isV2}
-        />
+        {rh ? (
+          <FeeSplitBlock
+            fee={p.feeSplit}
+            loading={p.feeLoading}
+            configured={p.feeConfigured}
+            router={p.routerSplit}
+            isV2={p.isV2}
+          />
+        ) : p.info.capabilities.creatorFee ? (
+          // Gen-5: mirror the SAME form state the Gen5FeeSection on the left edits —
+          // no gen-4 stakers/platform buckets, no "80% creator share" line (that split
+          // is Robinhood-only). Rewards pay in this chain's quote asset.
+          <Gen5FeeSplitPreview feePct={p.creatorFeePct} split={p.v5Split} quoteSymbol={p.info.quoteSymbol} />
+        ) : (
+          // Solana / BNB — fee config doesn't exist yet. State it, don't fabricate a split.
+          <PreviewRow label="Fee split">
+            <span className="text-text-faint">Set at launch</span>
+          </PreviewRow>
+        )}
 
         <PreviewRow label="Liquidity">Locked permanently</PreviewRow>
         <PreviewRow label="Creator allocation">
@@ -1236,6 +1291,7 @@ function PreviewCard(p: {
 // sidebar shows, as a sheet sliding up from the bottom. lg+ renders nothing
 // (the desktop sticky sidebar already shows the real thing).
 function MobilePreviewSheet({
+  info,
   symbol,
   logoUri,
   backed,
@@ -1244,6 +1300,7 @@ function MobilePreviewSheet({
   miniApp = false,
   children,
 }: {
+  info: CreateChainInfo;
   symbol: string;
   logoUri: string;
   backed: boolean;
@@ -1253,7 +1310,17 @@ function MobilePreviewSheet({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const figure = backed ? (preview ? formatBackingPerToken(preview.perToken) : "—") : fmtEthFdv(openFdv?.fdvWeth);
+  // Off Robinhood there's no pre-launch opening valuation to read — show "—", same
+  // as the full card, never the ETH figure. Keyed on networkId (Solana's placeholder
+  // chainId equals Robinhood's, so chainId would misfire).
+  const rh = info.networkId === ROBINHOOD_CHAIN_ID;
+  const figure = backed
+    ? preview
+      ? formatBackingPerToken(preview.perToken)
+      : "—"
+    : rh
+      ? fmtEthFdv(openFdv?.fdvWeth)
+      : "—";
 
   // In the app, this bar sits above the fixed BottomNav (52px) + the device inset.
   // In the Telegram Mini App there's no BottomNav and the CTA is the native
@@ -1308,6 +1375,9 @@ function MobilePreviewSheet({
 
 // ── Confirm modal (spec 2.4) — deliberately blunt, no motion (Phase 4 rule 4). ──
 function ConfirmModal(p: {
+  info: CreateChainInfo;
+  creatorFeePct: number;
+  v5Split: Gen5Split;
   name: string; symbol: string; backed: boolean; selected?: AllowedAsset; amount: string;
   preview: { usd: bigint; perToken: bigint } | null; noticeDays: number;
   feeSplit?: { creatorPct: number; platformPct: number; referrerPct: number };
@@ -1315,6 +1385,12 @@ function ConfirmModal(p: {
   quoteAssetLabels: string[];
   account?: Address; miniApp?: boolean; onCancel: () => void; onConfirm: () => void;
 }) {
+  const rh = p.info.networkId === ROBINHOOD_CHAIN_ID;
+  // Factory shown in the review: Robinhood's gen-4 BUILD-TIME constant (static, always
+  // inlined); off Robinhood, the registry's deployed factory for that chain (Elysium's
+  // is a hardcoded default, so it resolves on the client). Never the gen-4 address on
+  // another chain.
+  const factoryAddr = rh ? FACTORY_ADDRESS : getChainConfig(p.info.chainId).addresses.factory;
   // In the Mini App the native BackButton dismisses this confirm step; it only
   // renders while the modal is mounted, so it's shown here and hidden on unmount.
   useTelegramBackButton({ visible: Boolean(p.miniApp), onClick: p.onCancel });
@@ -1337,15 +1413,29 @@ function ConfirmModal(p: {
                 ? p.preview
                   ? formatBackingPerToken(p.preview.perToken)
                   : "—"
-                : `${fmtEthFdv(p.openFdv?.fdvWeth)}${fmtUsdApprox(p.openFdv?.fdvUsd) ? ` (${fmtUsdApprox(p.openFdv?.fdvUsd)})` : ""}`
+                : rh
+                  ? `${fmtEthFdv(p.openFdv?.fdvWeth)}${fmtUsdApprox(p.openFdv?.fdvUsd) ? ` (${fmtUsdApprox(p.openFdv?.fdvUsd)})` : ""}`
+                  : "Set at launch"
             }
           />
           <ConfirmRow label="Withdrawal notice" value={p.backed ? `${p.noticeDays} days (permanent)` : "n/a — unbacked"} />
-          <ConfirmRow label="Pool pairing" value={p.quoteAssetLabels.map((s) => `$${s}`).join(", ")} />
-          <ConfirmRow label="Fee split" value={feeSplitText(p.feeSplit, p.feeLoading, p.feeConfigured)} />
+          <ConfirmRow
+            label="Pool pairing"
+            value={rh ? p.quoteAssetLabels.map((s) => `$${s}`).join(", ") : `$${p.info.quoteSymbol}`}
+          />
+          <ConfirmRow
+            label="Fee split"
+            value={
+              rh
+                ? feeSplitText(p.feeSplit, p.feeLoading, p.feeConfigured)
+                : p.info.capabilities.creatorFee
+                  ? `${p.creatorFeePct}% fee · ${p.v5Split.creatorPct}% creator · ${p.v5Split.buybackPct}% buyback & burn · ${p.v5Split.rewardsPct}% rewards`
+                  : "Set at launch"
+            }
+          />
           <ConfirmRow label="Creator" value={p.account ? shortAddress(p.account) : "—"} mono />
-          <ConfirmRow label="Network" value={activeChain.name} />
-          <ConfirmRow label="Factory" value={FACTORY_ADDRESS ? shortAddress(FACTORY_ADDRESS) : "—"} mono />
+          <ConfirmRow label="Network" value={p.info.name} />
+          <ConfirmRow label="Factory" value={factoryAddr ? shortAddress(factoryAddr) : "—"} mono />
         </dl>
 
         <div className="mt-5 grid grid-cols-2 gap-3">
@@ -1477,7 +1567,9 @@ function SuccessCard({
           </div>
         </div>
       </section>
-      {isBasketEnabled && (
+      {/* The basket/treasury flow is a gen-4 (Robinhood) feature — stock tokens and a
+          backing treasury don't exist on other chains, so hide it off Robinhood. */}
+      {isBasketEnabled && networkId === ROBINHOOD_CHAIN_ID && (
         <section className="card mt-4 p-5">
           <h3 className="text-sm font-semibold text-text-primary">Optional: add a basket</h3>
           <p className="mt-1 text-xs text-text-muted">
@@ -1779,6 +1871,34 @@ function formatFeedPrice(price?: bigint, dec?: number): string {
   if (price === undefined || dec === undefined) return "—";
   const v = Number(price) / 10 ** dec;
   return `$${Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v)}`;
+}
+
+// Gen-5 (Elysium/BNB) fee split in the preview — the creator-picked swap fee and
+// the 3-bucket FeeRouterV5 split (creator / buyback & burn / rewards), bound to the
+// SAME form state the Gen5FeeSection edits so the preview and the form never
+// disagree. No stakers/platform buckets and no "applies to the 80% creator share"
+// line — those are gen-4-only. Rewards pay in the chain's quote asset.
+function Gen5FeeSplitPreview({
+  feePct,
+  split,
+  quoteSymbol,
+}: {
+  feePct: number;
+  split: Gen5Split;
+  quoteSymbol: string;
+}) {
+  return (
+    <div className="space-y-1.5 border-t border-border pt-3 text-sm">
+      <div className="flex items-center justify-between">
+        <span className="text-text-muted">Swap fee</span>
+        <span className="font-mono text-text-primary">{feePct}%</span>
+      </div>
+      <PreviewRow label="Creator">{split.creatorPct}%</PreviewRow>
+      <PreviewRow label="Buyback &amp; burn">{split.buybackPct}%</PreviewRow>
+      <PreviewRow label="Rewards">{split.rewardsPct}%</PreviewRow>
+      <p className="text-xs text-text-faint">Rewards paid in {quoteSymbol}. Fixed at launch.</p>
+    </div>
+  );
 }
 
 // The EFFECTIVE split of the TOTAL swap fee: the platform's live FeeConfig split
