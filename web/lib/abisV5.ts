@@ -81,6 +81,17 @@ export const ballastFactoryV5Abi = [
     outputs: [{ name: "", type: "uint256" }],
   },
   {
+    // Per-chain opening tick (token-as-currency0): the pool opens at
+    // price = 1.0001^openingTickWhype WHYPE/token, so the opening FDV = price × 1B
+    // supply (≈ 27 HYPE on Elysium). Read live to show the real opening valuation —
+    // the gen-5 analogue of gen-4's UNBACKED_TICK.
+    type: "function",
+    name: "openingTickWhype",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "int24" }],
+  },
+  {
     type: "function",
     name: "launchIdOf",
     stateMutability: "view",

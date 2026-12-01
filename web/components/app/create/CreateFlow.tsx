@@ -12,6 +12,8 @@ import { useLaunchRunner, type LaunchParams } from "@/hooks/useLaunchRunner";
 import { useLaunchRunnerV5, type LaunchParamsV5 } from "@/hooks/useLaunchRunnerV5";
 import { useFeeRouterLaunchRunner, type FeeSplitBps } from "@/hooks/useFeeRouterLaunchRunner";
 import { createChainInfo, type CreateChainInfo } from "@/lib/create/capabilities";
+import { useOpeningValuation } from "@/hooks/useOpeningValuation";
+import { formatOpeningFdv, formatOpeningUsd, type OpeningValuation } from "@/lib/create/openingValuation";
 import {
   ROBINHOOD_CHAIN_ID,
   ELYSIUM_CHAIN_ID,
@@ -258,6 +260,9 @@ export function CreateFlow({
   } = useQuoteAssets();
   const { split: feeSplit, isLoading: feeLoading, configured: feeConfigured } = useFeeSplit();
   const openFdv = useOpeningFdv();
+  // Real per-chain opening valuation for non-Robinhood chains (Elysium reads its
+  // factory's openingTickWhype live → "≈ 27 HYPE"). DISPLAY ONLY — never gates launch.
+  const opening = useOpeningValuation(info);
   const runner = useLaunchRunner();
   const feeRouterRunner = useFeeRouterLaunchRunner();
   // Gen-5 runner (Elysium/BNB factory). Called unconditionally (hook rules); for
@@ -367,8 +372,13 @@ export function CreateFlow({
     setPinError(undefined);
     // Per-session, per-network SIGNATURE gate before any write (connect-parity).
     // A signature is not a transaction and costs no gas. Reject → abort, no launch.
+    // Surface a message rather than returning silently — a silent abort looks exactly
+    // like "can't confirm a launch" to the user.
     const confirmed = await ensureConfirmed(info.networkId);
-    if (!confirmed) return;
+    if (!confirmed) {
+      setPinError(`Confirm ${info.name} in your wallet to launch (a free signature, no gas). Tap launch to try again.`);
+      return;
+    }
     setPinning(true);
     try {
       const metadataURI = await pinJson({
@@ -902,6 +912,7 @@ export function CreateFlow({
           <MotionSection className="lg:sticky lg:top-20">
             <PreviewCard
               info={info}
+              opening={opening}
               creatorFeePct={creatorFeePct}
               v5Split={v5Split}
               name={name.trim()}
@@ -929,6 +940,7 @@ export function CreateFlow({
 
       <MobilePreviewSheet
         info={info}
+        opening={opening}
         symbol={symbolClean}
         logoUri={logoUri}
         backed={backed}
@@ -938,6 +950,7 @@ export function CreateFlow({
       >
         <PreviewCard
           info={info}
+          opening={opening}
           creatorFeePct={creatorFeePct}
           v5Split={v5Split}
           name={name.trim()}
@@ -964,6 +977,7 @@ export function CreateFlow({
       {confirmOpen && (
         <ConfirmModal
           info={info}
+          opening={opening}
           creatorFeePct={creatorFeePct}
           v5Split={v5Split}
           name={name.trim()}
@@ -1097,6 +1111,7 @@ function UnbackedOpening() {
 // ── Live preview card ─────────────────────────────────────────────────────────
 function PreviewCard(p: {
   info: CreateChainInfo;
+  opening: OpeningValuation;
   creatorFeePct: number;
   v5Split: Gen5Split;
   name: string; symbol: string; category: string; logoUri: string;
@@ -1149,9 +1164,9 @@ function PreviewCard(p: {
                   : "—"
                 : rh
                   ? fmtEthFdv(p.openFdv?.fdvWeth)
-                  : // No deployed pre-launch opening-price source off Robinhood — the
-                    // price is set when the pool is seeded at graduation. Never invent one.
-                    "—";
+                  : // Off Robinhood: the real opening valuation from the chain's factory
+                    // opening tick (Elysium "≈ 27 HYPE"); "—" where no source exists yet.
+                    formatOpeningFdv(p.opening);
               return (
                 <span key={v} className="anim-fade inline-block">
                   {v}
@@ -1170,7 +1185,15 @@ function PreviewCard(p: {
               {fmtUsdApprox(p.openFdv?.fdvUsd) ? `${fmtUsdApprox(p.openFdv?.fdvUsd)} · moves with ETH` : "priced in WETH · moves with ETH"}
             </div>
           ) : (
-            <div className="metric-secondary mt-0.5">Set at launch</div>
+            <div className="metric-secondary mt-0.5">
+              {p.opening.planned
+                ? "Planned · set at launch"
+                : formatOpeningUsd(p.opening)
+                  ? `${formatOpeningUsd(p.opening)} · moves with ${p.opening.symbol}`
+                  : p.opening.fdv !== undefined
+                    ? `Fixed at launch · priced in ${p.opening.symbol}`
+                    : "Set at launch"}
+            </div>
           )}
         </div>
 
@@ -1292,6 +1315,7 @@ function PreviewCard(p: {
 // (the desktop sticky sidebar already shows the real thing).
 function MobilePreviewSheet({
   info,
+  opening,
   symbol,
   logoUri,
   backed,
@@ -1301,6 +1325,7 @@ function MobilePreviewSheet({
   children,
 }: {
   info: CreateChainInfo;
+  opening: OpeningValuation;
   symbol: string;
   logoUri: string;
   backed: boolean;
@@ -1310,9 +1335,9 @@ function MobilePreviewSheet({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  // Off Robinhood there's no pre-launch opening valuation to read — show "—", same
-  // as the full card, never the ETH figure. Keyed on networkId (Solana's placeholder
-  // chainId equals Robinhood's, so chainId would misfire).
+  // Off Robinhood show the real per-chain opening valuation (Elysium "≈ 27 HYPE"),
+  // same as the full card, never the ETH figure. Keyed on networkId (Solana's
+  // placeholder chainId equals Robinhood's, so chainId would misfire).
   const rh = info.networkId === ROBINHOOD_CHAIN_ID;
   const figure = backed
     ? preview
@@ -1320,7 +1345,7 @@ function MobilePreviewSheet({
       : "—"
     : rh
       ? fmtEthFdv(openFdv?.fdvWeth)
-      : "—";
+      : formatOpeningFdv(opening);
 
   // In the app, this bar sits above the fixed BottomNav (52px) + the device inset.
   // In the Telegram Mini App there's no BottomNav and the CTA is the native
@@ -1376,6 +1401,7 @@ function MobilePreviewSheet({
 // ── Confirm modal (spec 2.4) — deliberately blunt, no motion (Phase 4 rule 4). ──
 function ConfirmModal(p: {
   info: CreateChainInfo;
+  opening: OpeningValuation;
   creatorFeePct: number;
   v5Split: Gen5Split;
   name: string; symbol: string; backed: boolean; selected?: AllowedAsset; amount: string;
@@ -1415,7 +1441,9 @@ function ConfirmModal(p: {
                   : "—"
                 : rh
                   ? `${fmtEthFdv(p.openFdv?.fdvWeth)}${fmtUsdApprox(p.openFdv?.fdvUsd) ? ` (${fmtUsdApprox(p.openFdv?.fdvUsd)})` : ""}`
-                  : "Set at launch"
+                  : p.opening.planned
+                    ? `${formatOpeningFdv(p.opening)} (planned)`
+                    : formatOpeningFdv(p.opening)
             }
           />
           <ConfirmRow label="Withdrawal notice" value={p.backed ? `${p.noticeDays} days (permanent)` : "n/a — unbacked"} />
