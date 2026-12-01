@@ -9,7 +9,19 @@ import { useTelegramMainButton, useTelegramBackButton } from "@/lib/tg/miniapp";
 import { useAssets, type AllowedAsset } from "@/hooks/useAssets";
 import { useQuoteAssets } from "@/hooks/useQuoteAssets";
 import { useLaunchRunner, type LaunchParams } from "@/hooks/useLaunchRunner";
+import { useLaunchRunnerV5, type LaunchParamsV5 } from "@/hooks/useLaunchRunnerV5";
 import { useFeeRouterLaunchRunner, type FeeSplitBps } from "@/hooks/useFeeRouterLaunchRunner";
+import { createChainInfo } from "@/lib/create/capabilities";
+import {
+  ROBINHOOD_CHAIN_ID,
+  ELYSIUM_CHAIN_ID,
+  getChainConfig,
+  tokenHref,
+  type NetworkId,
+} from "@/lib/chains/registry";
+import { useNetworkConfirm } from "@/lib/chains/useNetworkConfirm";
+import { Gen5FeeSection, NotOnThisChain, type Gen5Split } from "@/components/app/create/Gen5FeeSection";
+import { ChainLogo } from "@/components/app/ChainLogo";
 import { useNetworkGuard } from "@/hooks/useNetworkGuard";
 import { useFeeSplit } from "@/hooks/useFeeSplit";
 import { FeesSection } from "@/components/app/create/FeesSection";
@@ -174,7 +186,16 @@ function isValidWebsite(v: string): boolean {
 // The single-page create flow (spec Phase 2). The three-step wizard is gone: the
 // live backing-per-token figure must move as the user types a treasury amount, and
 // that only works with the form and its preview on one screen at once.
-export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
+export function CreateFlow({
+  miniApp = false,
+  networkId = ROBINHOOD_CHAIN_ID,
+}: { miniApp?: boolean; networkId?: NetworkId } = {}) {
+  // Per-network capabilities + launch target. Robinhood (the default) keeps every
+  // gen-4 capability, so a no-props render is byte-identical to the original form.
+  const info = createChainInfo(networkId);
+  const cap = info.capabilities;
+  const gen5 = info.gen5;
+
   // Project
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -215,11 +236,18 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
   const [pinning, setPinning] = useState(false);
   const [pinError, setPinError] = useState<string | undefined>();
   const [launchParams, setLaunchParams] = useState<LaunchParams | null>(null);
+  const [v5Params, setV5Params] = useState<LaunchParamsV5 | null>(null);
+
+  // Gen-5 fee (creator-picked, fixed forever) + FeeRouterV5 3-bucket split. Only
+  // used on chains with the `creatorFee` capability (Elysium); inert elsewhere.
+  const [creatorFeePct, setCreatorFeePct] = useState(1);
+  const [v5Split, setV5Split] = useState<Gen5Split>({ creatorPct: 100, buybackPct: 0, rewardsPct: 0 });
 
   const now = useNow();
   const { address: account } = useAccount();
   const { connect, connectors } = useConnect();
-  const { wrongNetwork, switchToRobinhood, isSwitching } = useNetworkGuard();
+  const { wrongNetwork, switchToRobinhood, isSwitching, targetChainName } = useNetworkGuard();
+  const { ensureConfirmed } = useNetworkConfirm();
   const { assets, isConfigured: registryReady, isLoading: assetsLoading, isError: assetsError, hasAssets } = useAssets();
   const {
     options: quoteOptions,
@@ -232,7 +260,10 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
   const openFdv = useOpeningFdv();
   const runner = useLaunchRunner();
   const feeRouterRunner = useFeeRouterLaunchRunner();
-  const activeRunner = routerIsDefault ? runner : feeRouterRunner;
+  // Gen-5 runner (Elysium/BNB factory). Called unconditionally (hook rules); for
+  // Solana there is no EVM runner, so it's keyed to Elysium and simply never run.
+  const runnerV5 = useLaunchRunnerV5(info.isSolana ? ELYSIUM_CHAIN_ID : info.chainId);
+  const activeRunner = gen5 ? runnerV5 : routerIsDefault ? runner : feeRouterRunner;
 
   // Default to WETH the moment it's available — a launch always needs at
   // least one quote asset, and WETH is the one every launch can use.
@@ -259,7 +290,8 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
   }
 
   const selected = assets.find((a) => a.address === assetAddr);
-  const backed = mode === "ballast";
+  // A backed launch needs the treasury capability; off-chain it's always unbacked.
+  const backed = cap.treasuryBacking && mode === "ballast";
   const symbolClean = symbol.trim().toUpperCase().slice(0, SYMBOL_MAX);
 
   // Creator's balance of the selected asset — powers the Max button.
@@ -317,7 +349,13 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
     routerSplit.creatorBps + routerSplit.treasuryBps + routerSplit.buybackBps + routerSplit.parentBurnBps + routerSplit.rewardsBps === 10000 &&
     // The parentBurn bucket is meaningless without a parent to burn.
     (routerSplit.parentBurnBps === 0 || Boolean(routerSplit.parent));
-  const formValid = projectValid && treasuryValid && quoteAssetsValid && routerSplitValid;
+  // Gen-5 validity: creator fee 1–10% + the 3-bucket split summing to 100.
+  const v5Valid =
+    creatorFeePct >= 1 &&
+    creatorFeePct <= 10 &&
+    v5Split.creatorPct + v5Split.buybackPct + v5Split.rewardsPct === 100;
+  const formValid =
+    projectValid && (gen5 ? v5Valid : treasuryValid && quoteAssetsValid && routerSplitValid);
 
   function openConfirm() {
     setPinError(undefined);
@@ -327,6 +365,10 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
   async function confirmAndLaunch() {
     setConfirmOpen(false);
     setPinError(undefined);
+    // Per-session, per-network SIGNATURE gate before any write (connect-parity).
+    // A signature is not a transaction and costs no gas. Reject → abort, no launch.
+    const confirmed = await ensureConfirmed(info.networkId);
+    if (!confirmed) return;
     setPinning(true);
     try {
       const metadataURI = await pinJson({
@@ -342,6 +384,28 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
         telegram: tgHandle.trim() && tgValid ? `t.me/${cleanHandle(tgHandle)}` : undefined,
       });
       setPinning(false);
+
+      // ── Gen-5 (Elysium/BNB) adapter: map the shared form onto FactoryV5. No
+      //    treasury/deposit/notice; the pair is the chain's wrapped-native (WHYPE). ──
+      if (gen5) {
+        const quoteAsset = getChainConfig(info.chainId).addresses.wrappedNative;
+        if (!quoteAsset) throw new Error("Quote asset (WHYPE) not configured on this chain.");
+        const p: LaunchParamsV5 = {
+          name: name.trim(),
+          symbol: symbolClean,
+          metadataURI,
+          swapFeeBps: creatorFeePct * 100,
+          quoteAsset,
+          creatorBps: v5Split.creatorPct * 100,
+          buybackBps: v5Split.buybackPct * 100,
+          rewardsBps: v5Split.rewardsPct * 100,
+        };
+        setV5Params(p);
+        runnerV5.run(p);
+        return;
+      }
+
+      // ── Gen-4 (Robinhood) adapter: unchanged — the exact original calls. ──
       const params: LaunchParams = {
         name: name.trim(),
         symbol: symbolClean,
@@ -350,9 +414,6 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
         deposit: backed && selected ? { asset: selected.address, amount: amountRaw } : undefined,
         quoteAssets,
       };
-      // Remember the pinned params so a resume/retry re-runs WITHOUT re-pinning
-      // (a new CID for the same metadata) — and the runner skips any step already
-      // on-chain, so it never re-deploys or re-deposits.
       setLaunchParams(params);
       if (routerIsDefault) {
         runner.run(params);
@@ -368,6 +429,10 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
   // Re-run from where we left off, reusing the already-pinned metadata. Safe to
   // call after an error or a lost step: the runner prechecks each step on-chain.
   function resumeLaunch() {
+    if (gen5) {
+      if (v5Params) runnerV5.run(v5Params);
+      return;
+    }
     if (!launchParams) return;
     if (routerIsDefault) {
       runner.run(launchParams);
@@ -393,6 +458,7 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
         token={activeRunner.result.token}
         symbol={symbolClean}
         logoUri={logoUri}
+        networkId={info.networkId}
       />
     );
   }
@@ -405,6 +471,7 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
         steps={activeRunner.steps}
         isRunning={activeRunner.isRunning}
         launched={activeRunner.launched}
+        networkId={info.networkId}
         onResume={resumeLaunch}
       />
     );
@@ -530,29 +597,50 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
               maxQuoteAssets total. Placed directly under Token — this is the
               first real decision after naming the project (Pons/LONG
               ordering), before treasury, which is clearly optional. */}
-          <section className="card space-y-3 p-5">
-            <Field label={`Pool pairing${maxQuoteAssets !== undefined ? ` (up to ${maxQuoteAssets})` : ""}`}>
-              {!quoteAssetsReady ? (
-                <InlineNotice>Deploy the factory and set NEXT_PUBLIC_FACTORY_ADDRESS to enable pool pairing.</InlineNotice>
-              ) : quoteAssetsLoading ? (
-                <AssetPickerSkeleton />
-              ) : (
-                <PairingScroller
-                  items={quoteCandidates.map((c) => candidateToPairingItem(c))}
-                  selectable
-                  selectedKeys={new Set(quoteAssets)}
-                  onToggle={(key) => toggleQuoteAsset(key as Address)}
-                  atCap={quoteAssets.length >= maxQuotes}
-                  size="lg"
-                />
-              )}
-              <p className="mt-2 text-xs text-text-faint">
-                Each pick gets its own Uniswap v4 pool with an equal share of the supply. Every pool opens at 1 ETH.
-              </p>
-            </Field>
-          </section>
+          {cap.stockPairs ? (
+            <section className="card space-y-3 p-5">
+              <Field label={`Pool pairing${maxQuoteAssets !== undefined ? ` (up to ${maxQuoteAssets})` : ""}`}>
+                {!quoteAssetsReady ? (
+                  <InlineNotice>Deploy the factory and set NEXT_PUBLIC_FACTORY_ADDRESS to enable pool pairing.</InlineNotice>
+                ) : quoteAssetsLoading ? (
+                  <AssetPickerSkeleton />
+                ) : (
+                  <PairingScroller
+                    items={quoteCandidates.map((c) => candidateToPairingItem(c))}
+                    selectable
+                    selectedKeys={new Set(quoteAssets)}
+                    onToggle={(key) => toggleQuoteAsset(key as Address)}
+                    atCap={quoteAssets.length >= maxQuotes}
+                    size="lg"
+                  />
+                )}
+                <p className="mt-2 text-xs text-text-faint">
+                  Each pick gets its own Uniswap v4 pool with an equal share of the supply. Every pool opens at 1 ETH.
+                </p>
+              </Field>
+            </section>
+          ) : (
+            // Single native-paired pool (gen-5 / BNB / Solana). Stock/RWA pairs are a
+            // gen-4 (AssetRegistry) feature — not on these chains.
+            <section className="card space-y-3 p-5">
+              <Field label="Pool pairing">
+                <div className="flex items-center justify-between rounded-input border border-border bg-bg p-3 text-sm">
+                  <span className="text-text-muted">Paired with</span>
+                  <span className="chip chip-neutral">
+                    <ChainLogo chainId={info.isSolana ? "solana" : info.chainId} size={13} />
+                    {info.quoteSymbol}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-text-faint">
+                  One {info.quoteSymbol} pool, liquidity locked forever at graduation. Stock/RWA pairs are not on this
+                  chain yet.
+                </p>
+              </Field>
+            </section>
+          )}
 
           {/* Treasury */}
+          {cap.treasuryBacking ? (
           <section className="card space-y-4 p-5">
             <div className="grid grid-cols-2 gap-2 rounded-card border border-border p-1">
               {(["ballast", "none"] as const).map((m) => (
@@ -694,14 +782,27 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
               </>
             )}
           </section>
-
-          {/* Fees — where trading fees go, in bps across four buckets. Default
-              100% creator leaves current behavior unchanged (see
-              routerIsDefault above); anything else routes the launch through
-              FeeRouterFactory instead of BallastFactory directly. */}
-          {isFeeRouterFactoryConfigured && (
-            <FeesSection split={routerSplit} onChange={setRouterSplit} allowParent={isFeeRouterV2Active} thisTokenSymbol={symbolClean} />
+          ) : (
+            <NotOnThisChain title="Treasury &amp; backing">
+              A verifiable on-chain treasury with backing-per-token is a Robinhood-chain feature. Not on {info.name} yet.
+            </NotOnThisChain>
           )}
+
+          {/* Fees — gen-5 chains (creatorFee) show the creator-picked fee + 3-bucket
+              split; gen-4 shows the 5-bucket FeeRouter. Default 100% creator leaves
+              the gen-4 behavior unchanged (routerIsDefault), and only a non-default
+              split routes the gen-4 launch through FeeRouterFactory. */}
+          {cap.creatorFee ? (
+            <Gen5FeeSection
+              feePct={creatorFeePct}
+              onFeePct={setCreatorFeePct}
+              split={v5Split}
+              onSplit={setV5Split}
+              quoteSymbol={info.quoteSymbol}
+            />
+          ) : cap.feeRouterBuckets && isFeeRouterFactoryConfigured ? (
+            <FeesSection split={routerSplit} onChange={setRouterSplit} allowParent={isFeeRouterV2Active} thisTokenSymbol={symbolClean} />
+          ) : null}
 
           {/* Advanced — creator wallet. See note: the factory records msg.sender as
               creator; there is no override parameter, so we surface the address as a
@@ -734,7 +835,19 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
               covered by the in-page preview bar); the in-page block then shows only
               context (acting wallet + balance), never a competing button. In a
               normal browser it renders the usual in-page buttons. */}
-          {miniApp ? (
+          {!info.launchable ? (
+            // Chain registered + page fully rendered, but the Ballast contracts
+            // aren't deployed here yet (BNB) or it's non-EVM pending Meteora
+            // (Solana) — so launching is disabled. No call is ever built.
+            <div className="space-y-2">
+              <button className="btn-primary w-full" disabled>
+                {info.isSolana ? "Launching on Solana soon" : `Launching on ${info.name} soon`}
+              </button>
+              <p className="text-center text-xs text-text-faint">
+                {info.name} is live today — we&apos;re still building the launch here.
+              </p>
+            </div>
+          ) : miniApp ? (
             <MiniAppPrimaryAction
               account={account}
               wrongNetwork={wrongNetwork}
@@ -760,7 +873,7 @@ export function CreateFlow({ miniApp = false }: { miniApp?: boolean } = {}) {
             </div>
           ) : wrongNetwork ? (
             <button className="btn-primary w-full" onClick={() => void switchToRobinhood()} disabled={isSwitching}>
-              {isSwitching ? "Switching…" : "Switch to Robinhood Chain"}
+              {isSwitching ? "Switching…" : `Switch to ${targetChainName}`}
             </button>
           ) : (
             <>
@@ -1249,9 +1362,11 @@ function LaunchProgress(p: {
   symbol: string; pinning: boolean;
   steps: ReturnType<typeof useLaunchRunner>["steps"];
   isRunning: boolean;
-  launched: { token: Address; treasury: Address } | null;
+  launched: { token: Address } | null;
+  networkId: NetworkId;
   onResume: () => void;
 }) {
+  const explorerUrl = p.networkId === "solana" ? "" : getChainConfig(p.networkId).explorerUrl;
   const errorStep = p.steps.find((s) => s.status === "error");
   const lostStep = p.steps.find((s) => s.status === "lost");
   // A lost LAUNCH tx is the one case we must NOT auto-retry: we never decoded the
@@ -1274,7 +1389,7 @@ function LaunchProgress(p: {
                 {s.txHash && (
                   <a
                     className="break-all text-xs text-text-faint hover:text-text-secondary"
-                    href={`${activeChain.blockExplorers.default.url}/tx/${s.txHash}`}
+                    href={`${explorerUrl}/tx/${s.txHash}`}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -1301,7 +1416,7 @@ function LaunchProgress(p: {
             {lostStep.txHash && (
               <a
                 className="mt-2 block break-all font-mono text-xs text-text-primary underline underline-offset-2"
-                href={`${activeChain.blockExplorers.default.url}/tx/${lostStep.txHash}`}
+                href={`${explorerUrl}/tx/${lostStep.txHash}`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -1310,7 +1425,7 @@ function LaunchProgress(p: {
             )}
             {p.launched && (
               <Link
-                href={`/app/token/${p.launched.token}`}
+                href={tokenHref(p.launched.token, p.networkId === "solana" ? undefined : p.networkId)}
                 className="mt-2 inline-block text-xs text-green underline underline-offset-2"
               >
                 Open the token page — resume from there if the pool isn&apos;t seeded ↗
@@ -1333,11 +1448,14 @@ function SuccessCard({
   token,
   symbol,
   logoUri,
+  networkId = ROBINHOOD_CHAIN_ID,
 }: {
   token: Address;
   symbol: string;
   logoUri: string;
+  networkId?: NetworkId;
 }) {
+  const explorerUrl = networkId === "solana" ? "" : getChainConfig(networkId).explorerUrl;
   return (
     <div className="mx-auto max-w-md">
       <section className="card p-6 text-center">
@@ -1345,14 +1463,14 @@ function SuccessCard({
         <h2 className="mt-3 text-lg font-semibold text-text-primary">${symbol} is live</h2>
         <p className="mt-1 text-sm text-text-muted">Its pool is seeded and the LP is locked permanently.</p>
         <div className="mt-4 grid gap-2">
-          <Link href={`/app/token/${token}`} className="btn-primary">View ${symbol}</Link>
+          <Link href={tokenHref(token, networkId === "solana" ? undefined : networkId)} className="btn-primary">View ${symbol}</Link>
           <a
             className="btn-secondary"
-            href={`${activeChain.blockExplorers.default.url}/token/${token}`}
+            href={`${explorerUrl}/token/${token}`}
             target="_blank"
             rel="noreferrer"
           >
-            View token on Blockscout ↗
+            View token on explorer ↗
           </a>
           <div className="flex justify-center">
             <ShareOnX params={{ type: "launch", ticker: symbol, token }} />

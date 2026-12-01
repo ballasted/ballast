@@ -5,16 +5,8 @@ import { useAccount, usePublicClient, useWriteContract } from "wagmi";
 import { parseUnits, maxUint160, encodeFunctionData, type Address } from "viem";
 import { erc20Abi, permit2Abi, quoterAbi, stateViewAbi } from "@/lib/abis";
 import { ballastHookV5Abi } from "@/lib/abisV5";
-import {
-  WETH_ADDRESS,
-  QUOTER_ADDRESS,
-  UNIVERSAL_ROUTER_ADDRESS,
-  PERMIT2_ADDRESS,
-  STATE_VIEW_ADDRESS,
-  POOL_MANAGER_ADDRESS,
-  isSwapConfigured,
-} from "@/lib/contracts";
-import { activeChain, isElysium } from "@/lib/chain";
+import { DEFAULT_CHAIN_ID } from "@/lib/chains/registry";
+import { swapConfigForChain } from "@/lib/chains/swapConfig";
 import { poolId as computePoolId } from "@/lib/pool";
 import { quoteElysiumExactIn } from "@/lib/elysiumQuote";
 import { poolKeyForToken, candidatePoolKeys, buyZeroForOne, sellZeroForOne } from "@/lib/pool";
@@ -24,7 +16,6 @@ import { decodeTxError } from "@/lib/txError";
 import { pollReceipt, replayForRevert } from "@/lib/waitForReceipt";
 import { useInvalidateChainReads } from "@/hooks/useInvalidateChainReads";
 
-const CHAIN_ID = activeChain.id;
 const MAX_EXPIRATION = 2n ** 48n - 1n;
 // Re-approve Permit2 if the existing allowance expires within this window — a
 // still-valid-but-about-to-expire allowance would otherwise revert mid-swap.
@@ -33,25 +24,35 @@ const EXPIRATION_BUFFER_SEC = 300;
 export type SwapPhase = "idle" | "quoting" | "approving" | "swapping" | "success" | "error";
 
 /**
- * Quote + execute an exact-in swap through the forked UniversalRouter, with the ETH
- * wrap/unwrap done INSIDE the router's single execute() call (WRAP_ETH / UNWRAP_WETH
- * commands) — never a separate wrap transaction.
+ * Quote + execute an exact-in swap through the forked UniversalRouter, with the
+ * native wrap/unwrap done INSIDE the router's single execute() call (WRAP_ETH /
+ * UNWRAP_WETH commands) — never a separate wrap transaction.
  *
- * The approval flow is therefore ASYMMETRIC:
- *   • BUY (native ETH → token): the router wraps msg.value to WETH it holds and
- *     settles from its own balance, so nothing is pulled from the wallet — NO
+ * CHAIN-SCOPED (one app, two chains): the trailing `chainId` selects which chain's
+ * router/hook/wrapped-native/quote path to use (via swapConfigForChain). It defaults
+ * to the default chain (4663), so every existing gen-4 call site is byte-identical;
+ * the gen-5 (Elysium) panel passes 99901 and WHYPE.
+ *
+ * The approval flow is ASYMMETRIC:
+ *   • BUY (native → token): the router wraps msg.value to the wrapped-native it holds
+ *     and settles from its own balance, so nothing is pulled from the wallet — NO
  *     approvals, a single signature (execute).
- *   • SELL (token → native ETH): the token is in the wallet, so it's pulled via
- *     Permit2 — the two approvals (token -> Permit2, then Permit2 -> router) run
- *     once when needed, then execute() swaps and unwraps to ETH.
+ *   • SELL (token → native): the token is in the wallet, so it's pulled via Permit2.
  */
 export function useSwap(
   token: Address | undefined,
   side: SwapSide,
   amountStr: string,
   slippageBps = 100,
-  quoteAsset: Address | undefined = WETH_ADDRESS,
+  quoteAsset: Address | undefined = undefined,
+  chainId: number = DEFAULT_CHAIN_ID,
 ) {
+  const cfg = useMemo(() => swapConfigForChain(chainId), [chainId]);
+  const CHAIN_ID = cfg.chainId;
+  // Default the quote asset to the chain's wrapped-native when the caller doesn't
+  // pass one (the common native-paired case).
+  const qa = quoteAsset ?? cfg.wrappedNative;
+
   const { address: account } = useAccount();
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
@@ -63,20 +64,14 @@ export function useSwap(
   const [txHash, setTxHash] = useState<`0x${string}` | undefined>();
   const [error, setError] = useState<string | undefined>();
 
-  // A native-ETH leg only exists when the trade is against the WETH quote asset
+  // A native leg only exists when the trade is against the wrapped-native quote asset
   // (the router's WRAP_ETH/UNWRAP_WETH commands only make sense there); any other
   // quote asset (SGOV/NVDA/SPY) is a plain ERC-20 on both sides, pulled/paid via
   // Permit2 in both directions — see buildErc20SwapInput.
-  const isNativeEthBuy = side === "buy" && Boolean(quoteAsset) && quoteAsset === WETH_ADDRESS;
-  const inputCurrency = side === "buy" ? quoteAsset : token;
+  const isNativeEthBuy = side === "buy" && Boolean(qa) && qa === cfg.wrappedNative;
+  const inputCurrency = side === "buy" ? qa : token;
 
-  // Decimals read LIVE from whatever `inputCurrency` actually is, never
-  // hardcoded. Today that's always WETH (buy) or this launch's own token
-  // (sell) — both genuinely 18-decimal, so this changes nothing yet. But a
-  // hardcoded `parseUnits(amountStr, 18)` would silently mis-scale a typed
-  // amount by up to 10^12 the moment `inputCurrency` on a buy becomes a
-  // per-launch quote asset that isn't 18-decimal (e.g. USDC) — a signing-path
-  // bug, not a display one. Fixed ahead of that change landing, not after.
+  // Decimals read LIVE from whatever `inputCurrency` actually is, never hardcoded.
   const [inputDecimals, setInputDecimals] = useState<number | undefined>(undefined);
   useEffect(() => {
     let cancelled = false;
@@ -104,21 +99,17 @@ export function useSwap(
 
   // Which hook does THIS token's pool live under? The hook is fixed in the pool's
   // immutable PoolKey at graduation, so after a hook redeploy a prior token's pool
-  // still sits under the OLD hook — quoting/swapping with the current hook would
-  // build a PoolKey for a pool that doesn't exist and revert. With a single deployed
-  // hook (no priors) there's nothing to resolve and we skip the probe entirely.
-  // `quoteAsset` is a real, required parameter — a launch may pair its token
-  // against WETH and/or any GREEN asset (BallastFactory.isGreenQuoteAsset), each
-  // its own pool — so this is never hardcoded to one currency.
+  // still sits under the OLD hook. The candidate hook list is this chain's hook union
+  // (gen-4 multi-hook; gen-5 the single Elysium hook).
   const candidates = useMemo(
-    () => (token && quoteAsset ? candidatePoolKeys(token, quoteAsset) : []),
-    [token, quoteAsset],
+    () => (token && qa ? candidatePoolKeys(token, qa, cfg.hooks) : []),
+    [token, qa, cfg.hooks],
   );
   const [resolvedHook, setResolvedHook] = useState<Address | undefined>(undefined);
   useEffect(() => {
     let cancelled = false;
     setResolvedHook(undefined);
-    const sv = STATE_VIEW_ADDRESS;
+    const sv = cfg.stateView;
     const first = candidates[0];
     if (!token || !publicClient || !sv || !first || candidates.length <= 1) return;
     (async () => {
@@ -138,7 +129,7 @@ export function useSwap(
       }
     })();
     return () => { cancelled = true; };
-  }, [token, publicClient, candidates]);
+  }, [token, publicClient, candidates, cfg.stateView]);
 
   // The hook to key the pool with: the sole hook when there are no priors (immediate,
   // zero extra reads), else the resolved live one (undefined until the probe lands).
@@ -146,41 +137,44 @@ export function useSwap(
 
   // Elysium (gen-5) has no V4Quoter deployed: quote from live pool state read via
   // PoolManager.extsload + single-tick v4 math (lib/elysiumQuote.ts), using the
-  // pool's creator fee. Used only when no quoter address is configured on an Elysium
-  // build; if one is ever set, the standard quoter path below runs instead.
-  const useElysiumQuote = isElysium && !QUOTER_ADDRESS;
+  // pool's creator fee.
+  const useElysiumQuote = cfg.useElysiumQuote;
+  const poolManager = cfg.poolManager;
   useEffect(() => {
     if (!useElysiumQuote) return;
     let cancelled = false;
     if (
       !token ||
       !publicClient ||
-      !quoteAsset ||
+      !qa ||
       amountIn === 0n ||
       !hookForKey ||
-      !POOL_MANAGER_ADDRESS
+      !poolManager
     ) {
       setQuote(undefined);
       setQuoteError(undefined);
       return;
     }
-    const key = poolKeyForToken(token, quoteAsset, hookForKey);
+    const key = poolKeyForToken(token, qa, hookForKey);
     if (!key) return;
+    const tokenAddr = token;
+    const qaAddr = qa;
+    const hookAddr = hookForKey;
     setPhase("quoting");
     (async () => {
       try {
         const feeBps = (await publicClient.readContract({
-          address: hookForKey,
+          address: hookAddr,
           abi: ballastHookV5Abi,
           functionName: "poolFeeBps",
           args: [computePoolId(key)],
         })) as number;
         const out = await quoteElysiumExactIn({
           client: publicClient,
-          poolManager: POOL_MANAGER_ADDRESS,
-          token,
-          quoteAsset,
-          hook: hookForKey,
+          poolManager,
+          token: tokenAddr,
+          quoteAsset: qaAddr,
+          hook: hookAddr,
           feeBps: Number(feeBps),
           side,
           amountIn,
@@ -204,29 +198,29 @@ export function useSwap(
     return () => {
       cancelled = true;
     };
-  }, [useElysiumQuote, token, publicClient, amountIn, side, hookForKey, quoteAsset]);
+  }, [useElysiumQuote, token, publicClient, amountIn, side, hookForKey, qa, poolManager]);
 
   // Quote via V4Quoter (revert-based; simulate to read the return value).
   useEffect(() => {
     if (useElysiumQuote) return;
     let cancelled = false;
-    if (!token || !publicClient || !QUOTER_ADDRESS || !quoteAsset || amountIn === 0n || !hookForKey) {
+    if (!token || !publicClient || !cfg.quoter || !qa || amountIn === 0n || !hookForKey) {
       setQuote(undefined);
       setQuoteError(undefined);
       return;
     }
-    const key = poolKeyForToken(token, quoteAsset, hookForKey);
+    const key = poolKeyForToken(token, qa, hookForKey);
     if (!key) return;
     setPhase("quoting");
     publicClient
       .simulateContract({
-        address: QUOTER_ADDRESS,
+        address: cfg.quoter,
         abi: quoterAbi,
         functionName: "quoteExactInputSingle",
         args: [
           {
             poolKey: key,
-            zeroForOne: side === "buy" ? buyZeroForOne(token, quoteAsset) : sellZeroForOne(token, quoteAsset),
+            zeroForOne: side === "buy" ? buyZeroForOne(token, qa) : sellZeroForOne(token, qa),
             exactAmount: amountIn,
             hookData: "0x",
           },
@@ -247,51 +241,39 @@ export function useSwap(
     return () => {
       cancelled = true;
     };
-  }, [useElysiumQuote, token, publicClient, amountIn, side, hookForKey, quoteAsset]);
+  }, [useElysiumQuote, token, publicClient, amountIn, side, hookForKey, qa, cfg.quoter]);
 
   const minOut = computeMinOut(quote, slippageBps);
 
   const swap = useCallback(async () => {
     if (!token || !account || !publicClient || !inputCurrency) return;
-    if (!UNIVERSAL_ROUTER_ADDRESS || amountIn === 0n || minOut === 0n) return;
+    if (!cfg.universalRouter || amountIn === 0n || minOut === 0n) return;
     const inCur = inputCurrency; // narrowed for closures
-    const router = UNIVERSAL_ROUTER_ADDRESS;
+    const router = cfg.universalRouter;
+    const permit2 = cfg.permit2;
     setError(undefined);
     setTxHash(undefined);
 
-    // Backoff polling that rides out a flaky RPC (Part A) instead of turning a
-    // successful tx into an error. A "lost" swap is NOT auto-retried — retrying a
-    // swap that actually executed would spend twice — so we surface the hash and
-    // stop, letting the user check Blockscout.
     const send = async (write: () => Promise<`0x${string}`>) => {
       const hash = await write();
       setTxHash(hash);
       const outcome = await pollReceipt(publicClient, hash);
       if (outcome.status === "lost") {
-        throw new Error(`We lost track of the transaction — check Blockscout before retrying: ${hash}`);
+        throw new Error(`We lost track of the transaction — check the explorer before retrying: ${hash}`);
       }
       if (outcome.status === "reverted") {
-        // The receipt alone gives no reason — replay the call to recover the
-        // decoded revert (e.g. TRANSFER_FROM_FAILED) instead of a generic string.
         const replayErr = await replayForRevert(publicClient, hash);
         if (replayErr !== undefined) throw replayErr;
-        throw new Error(`Transaction reverted — check Blockscout: ${hash}`);
+        throw new Error(`Transaction reverted — check the explorer: ${hash}`);
       }
       return hash;
     };
 
     try {
-      // BUY against WETH (native ETH → token): the router WRAP_ETHs msg.value into
-      // WETH it holds and settles from its OWN balance, so the WETH never touches
-      // the wallet and there is NO Permit2 pull — the only signature is execute().
-      // Every other leg (SELL against WETH, or EITHER side against a non-WETH
-      // quote asset like SGOV/NVDA/SPY) is a plain ERC-20 input pulled via Permit2
-      // (the two approvals, once each).
       if (isNativeEthBuy) {
-        // The wrapped amount must be covered by native ETH (gas is on top).
         const nativeBalance = await publicClient.getBalance({ address: account });
         if (nativeBalance < amountIn) {
-          throw new Error("Not enough ETH for this buy — reduce the amount or add ETH (gas is on top of this).");
+          throw new Error("Not enough balance for this buy — reduce the amount or add funds (gas is on top of this).");
         }
       } else {
         // 1. token -> Permit2 allowance (one-time max).
@@ -299,7 +281,7 @@ export function useSwap(
           address: inCur,
           abi: erc20Abi,
           functionName: "allowance",
-          args: [account, PERMIT2_ADDRESS],
+          args: [account, permit2],
         })) as bigint;
         if (erc20Allowance < amountIn) {
           setPhase("approving");
@@ -308,18 +290,15 @@ export function useSwap(
               address: inCur,
               abi: erc20Abi,
               functionName: "approve",
-              args: [PERMIT2_ADDRESS, maxUint160],
+              args: [permit2, maxUint160],
               chainId: CHAIN_ID,
             }),
           );
         }
 
-        // 2. Permit2 -> router allowance. Re-approve if the amount is short OR the
-        //    allowance is expired / about to expire — a Permit2 allowance carries an
-        //    expiration and a sufficient-but-expired one still reverts, so the
-        //    expiration must be read, not just the amount.
+        // 2. Permit2 -> router allowance (re-approve if short or expiring).
         const [permitAmount, permitExpiration] = (await publicClient.readContract({
-          address: PERMIT2_ADDRESS,
+          address: permit2,
           abi: permit2Abi,
           functionName: "allowance",
           args: [account, inCur, router],
@@ -330,7 +309,7 @@ export function useSwap(
           setPhase("approving");
           await send(() =>
             writeContractAsync({
-              address: PERMIT2_ADDRESS,
+              address: permit2,
               abi: permit2Abi,
               functionName: "approve",
               args: [inCur, router, maxUint160, Number(MAX_EXPIRATION)],
@@ -340,16 +319,15 @@ export function useSwap(
         }
       }
 
-      // 3. Swap. Against WETH, the ETH wrap (buy) / unwrap (sell) happen INSIDE
-      //    this one call (see buildV4SwapInput); `value` is the native ETH to wrap
-      //    on a buy, 0 on a sell. Against any other quote asset (SGOV/NVDA/SPY)
-      //    neither leg is ETH, so both directions are a plain Permit2-in / TAKE_ALL-out
-      //    swap (buildErc20SwapInput) with value always 0.
-      if (!token || !quoteAsset) throw new Error("Could not build swap");
+      // 3. Swap. Against the wrapped-native, the wrap (buy) / unwrap (sell) happen
+      //    INSIDE this one call; `value` is the native to wrap on a buy, 0 on a sell.
+      //    Against any other quote asset both directions are a plain Permit2-in /
+      //    TAKE_ALL-out swap with value 0.
+      if (!token || !qa) throw new Error("Could not build swap");
       const built =
-        quoteAsset === WETH_ADDRESS
-          ? buildV4SwapInput({ token, side, amountIn, amountOutMinimum: minOut, hook: hookForKey })
-          : buildErc20SwapInput({ token, quoteAsset, side, amountIn, amountOutMinimum: minOut, hook: hookForKey });
+        qa === cfg.wrappedNative
+          ? buildV4SwapInput({ token, side, amountIn, amountOutMinimum: minOut, hook: hookForKey, wrappedNative: cfg.wrappedNative })
+          : buildErc20SwapInput({ token, quoteAsset: qa, side, amountIn, amountOutMinimum: minOut, hook: hookForKey });
       if (!built) throw new Error("Could not build swap");
       setPhase("swapping");
       const hash = await send(() =>
@@ -364,8 +342,6 @@ export function useSwap(
       );
       setTxHash(hash);
       setPhase("success");
-      // The user's own trade just moved price / backing ratio / their balance / the
-      // trades feed — refresh everything now rather than waiting for the 12s poll.
       invalidateChainReads();
     } catch (e: unknown) {
       setError(decodeTxError(e));
@@ -382,22 +358,23 @@ export function useSwap(
     writeContractAsync,
     hookForKey,
     invalidateChainReads,
-    quoteAsset,
+    qa,
     isNativeEthBuy,
+    cfg,
+    CHAIN_ID,
   ]);
 
-  // The main native-ETH BUY as a single {to,data,value} call, for composing into
-  // an EIP-5792 round-up batch (useRoundup). Returns undefined for a sell or any
-  // ERC-20-input leg (those need Permit2 steps that can't be pre-encoded here) —
-  // round-ups are a buy-side, ETH-funded feature, so that's the only batched case.
+  // The main native BUY as a single {to,data,value} call, for composing into an
+  // EIP-5792 round-up batch (useRoundup). Returns undefined for a sell or any
+  // ERC-20-input leg.
   const buildBuyCall = useCallback(():
     | { to: Address; data: `0x${string}`; value: bigint }
     | undefined => {
-    if (!isNativeEthBuy || !token || amountIn === 0n || minOut === 0n || !UNIVERSAL_ROUTER_ADDRESS) return undefined;
-    const built = buildV4SwapInput({ token, side: "buy", amountIn, amountOutMinimum: minOut, hook: hookForKey });
+    if (!isNativeEthBuy || !token || amountIn === 0n || minOut === 0n || !cfg.universalRouter) return undefined;
+    const built = buildV4SwapInput({ token, side: "buy", amountIn, amountOutMinimum: minOut, hook: hookForKey, wrappedNative: cfg.wrappedNative });
     if (!built) return undefined;
     return {
-      to: UNIVERSAL_ROUTER_ADDRESS,
+      to: cfg.universalRouter,
       data: encodeFunctionData({
         abi: universalRouterExecuteAbi,
         functionName: "execute",
@@ -405,7 +382,7 @@ export function useSwap(
       }),
       value: built.value,
     };
-  }, [isNativeEthBuy, token, amountIn, minOut, hookForKey]);
+  }, [isNativeEthBuy, token, amountIn, minOut, hookForKey, cfg]);
 
   return {
     phase,
@@ -417,7 +394,7 @@ export function useSwap(
     amountIn,
     isNativeEthBuy,
     buildBuyCall,
-    canSwap: isSwapConfigured && Boolean(account) && amountIn > 0n && quote !== undefined,
+    canSwap: cfg.isSwapConfigured && Boolean(account) && amountIn > 0n && quote !== undefined,
     swap,
     reset: () => {
       setPhase("idle");

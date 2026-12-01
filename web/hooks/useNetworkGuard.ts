@@ -2,21 +2,26 @@
 
 import { useCallback, useState } from "react";
 import { useAccount, useSwitchChain } from "wagmi";
-import { activeChain } from "@/lib/chain";
+import { useActiveChainId } from "@/lib/chains/useActiveChain";
+import { getChainConfig } from "@/lib/chains/registry";
 
-// The chain this build targets (robinhood | elysium). Local alias kept so the body
-// below reads the same as before; it is NOT necessarily Robinhood anymore.
-const targetNetwork = activeChain;
-
-// Single source of truth for "is the connected wallet on the network we support".
-// Read on every render from the live account so a mid-session network change is
-// caught immediately. Every write action must consult `wrongNetwork` and refuse
-// to build a transaction while it is true — a wrong-network signature is how the
-// original launch failure happened.
+// Single source of truth for "is the connected wallet on the chain the user has
+// SELECTED" (one app, two chains). Read on every render from the live account so a
+// mid-session network change is caught immediately. Every write action must consult
+// `wrongNetwork` and refuse to build a transaction while it is true — a
+// wrong-network signature is how the original launch failure happened.
+//
+// The target is the runtime-selected chain (network picker), not a build-time
+// constant: when the user picks Elysium the guard asks the wallet to switch to
+// 99901; when they're back on Robinhood it targets 4663. With no selection the
+// default (4663) keeps the Robinhood behaviour unchanged.
 export function useNetworkGuard() {
   const { isConnected, chainId, connector } = useAccount();
   const { switchChainAsync, isPending } = useSwitchChain();
   const [error, setError] = useState<string | undefined>();
+
+  const activeChainId = useActiveChainId();
+  const targetNetwork = getChainConfig(activeChainId).chain;
 
   const wrongNetwork = isConnected && chainId !== targetNetwork.id;
 
@@ -28,9 +33,10 @@ export function useNetworkGuard() {
       await switchChainAsync({ chainId: targetNetwork.id });
     } catch (switchErr) {
       // Explicit fallback for wallets that do NOT auto-add: add the chain from our
-      // canonical viem definition, then switch. Uses the raw provider so the params
-      // exactly match lib/chainProfile.ts (no second, drifting source of RPC/explorer
-      // URLs). On Elysium this hands the wallet a DIRECT RPC, never the HyperEVM inbox.
+      // canonical viem definition (registry → chainProfile), then switch. Uses the
+      // raw provider so the params exactly match the chain def (no second, drifting
+      // source of RPC/explorer URLs). On Elysium this hands the wallet a DIRECT RPC,
+      // never the HyperEVM inbox.
       try {
         const provider = (await connector?.getProvider()) as
           | { request: (args: { method: string; params?: unknown[] }) => Promise<unknown> }
@@ -62,7 +68,7 @@ export function useNetworkGuard() {
         }
       }
     }
-  }, [switchChainAsync, connector]);
+  }, [switchChainAsync, connector, targetNetwork]);
 
   return {
     isConnected,
@@ -70,7 +76,7 @@ export function useNetworkGuard() {
     wrongNetwork,
     switchToActive,
     // Back-compat alias — many components call `switchToRobinhood`; it now switches
-    // to whichever chain this build targets.
+    // to whichever chain is currently selected.
     switchToRobinhood: switchToActive,
     isSwitching: isPending,
     error,

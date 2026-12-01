@@ -6,9 +6,8 @@ import { useAccount, useBalance } from "wagmi";
 import { useSwap } from "@/hooks/useSwap";
 import { ConnectButton } from "@/components/app/ConnectButton";
 import { useNetworkGuard } from "@/hooks/useNetworkGuard";
-import { WETH_ADDRESS, isSwapConfigured } from "@/lib/contracts";
-import { profile } from "@/lib/chainProfile";
-import { activeChain } from "@/lib/chain";
+import { ELYSIUM_CHAIN_ID, getChainConfig } from "@/lib/chains/registry";
+import { swapConfigForChain } from "@/lib/chains/swapConfig";
 import { cn } from "@/lib/cn";
 
 type Side = "buy" | "sell";
@@ -27,21 +26,34 @@ function fmt(v: bigint | undefined, dp = 6): string {
 // buy; token → HYPE on a sell. Uses the minHopPriceX36 fork swap encoding (Elysium's
 // router requires it, same as Robinhood) + extsload-based quoting, selected
 // automatically by the active chain (see useSwap / lib/swap.ts).
-export function SwapPanelV5({ token, symbol, hasPool }: { token: Address; symbol: string; hasPool: boolean }) {
+export function SwapPanelV5({
+  token,
+  symbol,
+  hasPool,
+  chainId = ELYSIUM_CHAIN_ID,
+}: {
+  token: Address;
+  symbol: string;
+  hasPool: boolean;
+  chainId?: number;
+}) {
   const [side, setSide] = useState<Side>("buy");
   const [amount, setAmount] = useState("");
   const [slippageBps, setSlippageBps] = useState<number>(100); // 1% default (tight)
   const [customSlip, setCustomSlip] = useState("");
 
+  const chainCfg = getChainConfig(chainId);
+  const swapCfg = swapConfigForChain(chainId);
+
   const { address: account } = useAccount();
   const { wrongNetwork, switchToActive, isSwitching, targetChainName } = useNetworkGuard();
 
-  const s = useSwap(hasPool ? token : undefined, side, amount, slippageBps, WETH_ADDRESS);
+  const s = useSwap(hasPool ? token : undefined, side, amount, slippageBps, swapCfg.wrappedNative, chainId);
 
-  const nativeBal = useBalance({ address: account, chainId: activeChain.id });
-  const tokenBal = useBalance({ address: account, token, chainId: activeChain.id });
+  const nativeBal = useBalance({ address: account, chainId });
+  const tokenBal = useBalance({ address: account, token, chainId });
 
-  const nativeSym = profile.nativeSymbol; // HYPE
+  const nativeSym = chainCfg.nativeSymbol; // HYPE
   const slipHigh = slippageBps > WARN_BPS;
   const slipBlocked = slippageBps > BLOCK_BPS;
 
@@ -53,7 +65,7 @@ export function SwapPanelV5({ token, symbol, hasPool }: { token: Address; symbol
     if (Number.isFinite(pct) && pct > 0) setSlippageBps(Math.round(pct * 100));
   }
 
-  if (!isSwapConfigured) {
+  if (!swapCfg.isSwapConfigured) {
     return (
       <section className="card p-5 text-sm text-text-muted">Trading is not configured on this deployment.</section>
     );
@@ -168,7 +180,7 @@ export function SwapPanelV5({ token, symbol, hasPool }: { token: Address; symbol
       {s.phase === "success" && s.txHash ? (
         <a
           className="block text-center text-xs text-green underline"
-          href={`${activeChain.blockExplorers?.default.url}/tx/${s.txHash}`}
+          href={`${chainCfg.explorerUrl}/tx/${s.txHash}`}
           target="_blank"
           rel="noreferrer"
         >

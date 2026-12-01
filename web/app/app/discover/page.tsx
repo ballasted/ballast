@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
-import { useProjects, type Project } from "@/hooks/useProjects";
+import { type Project } from "@/hooks/useProjects";
+import { useAllProjects } from "@/hooks/useElysiumProjects";
+import { CHAIN_LIST } from "@/lib/chains/registry";
 import { useTrending } from "@/hooks/useTrending";
 import { useQuoteAssets, type QuoteAssetCandidate } from "@/hooks/useQuoteAssets";
 import { ProjectCard } from "@/components/app/ProjectCard";
@@ -28,6 +30,8 @@ export default function DiscoverPage() {
   const pathname = usePathname();
   const [sort, setSort] = useState<SortId>("backing");
   const [filter, setFilter] = useState<FilterId>("all");
+  // Which chain's launches to show: "all" (both) or a specific chain id.
+  const [chainFilter, setChainFilter] = useState<number | "all">("all");
 
   // Plain useState + a read-on-mount effect rather than useSearchParams, which
   // would force this statically-prerendered page into a Suspense boundary —
@@ -58,8 +62,8 @@ export default function DiscoverPage() {
     }
     setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sort, filter]);
-  const { projects, isLoading, isConfigured, hasLaunches } = useProjects();
+  }, [sort, filter, chainFilter]);
+  const { projects, isLoading, isConfigured, hasLaunches } = useAllProjects();
   const trending = useTrending();
   const { candidates: quoteCandidates } = useQuoteAssets();
 
@@ -93,9 +97,17 @@ export default function DiscoverPage() {
     return filter === "graduated" ? p.hasPool : !p.hasPool;
   };
 
+  const matchesChain = (p: Project) => chainFilter === "all" || p.chainId === chainFilter;
+
   const ranked = useMemo(
-    () => sortProjects(listedProjects.filter((p) => !isProtocolToken(p.token) && matchesFilter(p)), sort, volumeByToken),
-    [listedProjects, sort, filter, volumeByToken],
+    () =>
+      sortProjects(
+        listedProjects.filter((p) => !isProtocolToken(p.token) && matchesFilter(p) && matchesChain(p)),
+        sort,
+        volumeByToken,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [listedProjects, sort, filter, chainFilter, volumeByToken],
   );
 
   return (
@@ -122,8 +134,11 @@ export default function DiscoverPage() {
         </div>
       )}
 
-      <div className="mt-6 flex items-center justify-between gap-3">
-        <SortRail sort={sort} onSort={setSort} filter={filter} onFilter={setFilter} />
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <SortRail sort={sort} onSort={setSort} filter={filter} onFilter={setFilter} />
+          <ChainFilter value={chainFilter} onChange={setChainFilter} />
+        </div>
         {isConfigured && (
           <Link href="/app/security" className="shrink-0 text-xs text-text-faint underline underline-offset-2 hover:text-text-secondary">
             Security ↗
@@ -218,7 +233,7 @@ function CardGrid({ projects }: { projects: Project[] }) {
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {projects.map((p, i) => (
-        <div key={p.token} className="anim-enter" style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}>
+        <div key={`${p.chainId}-${p.token}`} className="anim-enter" style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}>
           <ProjectCard project={p} />
         </div>
       ))}
@@ -278,6 +293,30 @@ function PairsStrip({ candidates }: { candidates: QuoteAssetCandidate[] }) {
       <div className="mt-3">
         <PairingScroller items={items} size="lg" />
       </div>
+    </div>
+  );
+}
+
+// Wordless chain selector for the board: All · Robinhood · Elysium. Mirrors the
+// .chip design-system primitives (UI principles).
+function ChainFilter({ value, onChange }: { value: number | "all"; onChange: (v: number | "all") => void }) {
+  const opts: { key: number | "all"; label: string }[] = [
+    { key: "all", label: "All chains" },
+    ...CHAIN_LIST.map((c) => ({ key: c.id as number, label: c.name })),
+  ];
+  return (
+    <div className="flex items-center gap-1" role="group" aria-label="Chain">
+      {opts.map((o) => (
+        <button
+          key={String(o.key)}
+          type="button"
+          onClick={() => onChange(o.key)}
+          aria-pressed={value === o.key}
+          className={cn("chip", value === o.key ? "chip-accent" : "chip-neutral opacity-70 hover:opacity-100")}
+        >
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }

@@ -44,6 +44,7 @@ export type ProjectBacking = {
 };
 
 export type Project = {
+  chainId: number; // which chain this launch lives on (4663 Robinhood / 99901 Elysium)
   treasury: Address;
   token: Address;
   creator: Address;
@@ -296,6 +297,7 @@ export function useProjects() {
     const backing =
       b?.status === "success" ? (b.result as unknown as ProjectBacking) : undefined;
     projects.push({
+      chainId: CHAIN_ID,
       token,
       treasury,
       creator,

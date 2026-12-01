@@ -4,6 +4,9 @@ import { useState } from "react";
 import { WagmiProvider } from "wagmi";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { wagmiConfig } from "@/lib/wagmi";
+import { ActiveChainProvider } from "@/lib/chains/useActiveChain";
+import { SolanaWalletProvider } from "@/lib/solana/useSolanaWallet";
+import { NetworkConfirmProvider } from "@/lib/chains/useNetworkConfirm";
 import { TermsGate } from "@/components/app/TermsGate";
 // NB: @/lib/appkit is intentionally NOT imported here — it's loaded lazily by the
 // connect button so the AppKit modal UI stays out of the initial /app bundle.
@@ -16,8 +19,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        {children}
-        <TermsGate />
+        <ActiveChainProvider>
+          <SolanaWalletProvider>
+            <NetworkConfirmProvider>
+              {children}
+              <TermsGate />
+            </NetworkConfirmProvider>
+          </SolanaWalletProvider>
+        </ActiveChainProvider>
       </QueryClientProvider>
     </WagmiProvider>
   );

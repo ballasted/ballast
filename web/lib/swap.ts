@@ -84,17 +84,22 @@ export function buildV4SwapInput(args: {
   /** The hook the token's pool lives under. Defaults to the current hook; pass the
    *  RESOLVED hook for prior-hook tokens so the PoolKey matches the real pool. */
   hook?: Address;
+  /** The wrapped-native quote asset. Defaults to the build-time WETH so existing
+   *  gen-4 callers are unchanged; a chain-scoped caller passes its own (WHYPE on
+   *  Elysium). The router's WRAP_ETH/UNWRAP_WETH commands wrap/unwrap the chain's
+   *  native into THIS token, so the plumbing is identical with the symbol swapped. */
+  wrappedNative?: Address;
 }): { commands: Hex; inputs: Hex[]; value: bigint } | null {
-  if (!WETH_ADDRESS) return null;
-  // This function is native-ETH-specific by design (WRAP_ETH/UNWRAP_WETH only
-  // make sense for a WETH-paired pool) — WETH is the quote asset it works
-  // against, not a parameter, the same way it's the only quoteAsset_
-  // BallastFactory.launch() accepts today.
-  const key = poolKeyForToken(args.token, WETH_ADDRESS, args.hook);
+  const WRAPPED = args.wrappedNative ?? WETH_ADDRESS;
+  if (!WRAPPED) return null;
+  // This function is native-wrap-specific by design (WRAP_ETH/UNWRAP_WETH only make
+  // sense for a wrapped-native-paired pool) — WRAPPED is the quote asset it works
+  // against.
+  const key = poolKeyForToken(args.token, WRAPPED, args.hook);
   if (!key) return null;
 
   const isBuy = args.side === "buy";
-  const zeroForOne = isBuy ? buyZeroForOne(args.token, WETH_ADDRESS) : sellZeroForOne(args.token, WETH_ADDRESS);
+  const zeroForOne = isBuy ? buyZeroForOne(args.token, WRAPPED) : sellZeroForOne(args.token, WRAPPED);
 
   const swapParams = encodeSwapParams(key, zeroForOne, args.amountIn, args.amountOutMinimum);
 
@@ -103,7 +108,7 @@ export function buildV4SwapInput(args: {
     const wrap = encodeAbiParameters(WRAP_UNWRAP_ABI, [UR_ADDRESS_THIS, UR_CONTRACT_BALANCE]);
     // SETTLE the router's WETH (CONTRACT_BALANCE, NOT 0 — _settle no-ops on 0) with
     // payerIsUser=false so the router funds the input, not a Permit2 pull.
-    const settle = encodeAbiParameters(SETTLE_ABI, [WETH_ADDRESS, UR_CONTRACT_BALANCE, false]);
+    const settle = encodeAbiParameters(SETTLE_ABI, [WRAPPED, UR_CONTRACT_BALANCE, false]);
     // TAKE_ALL sends the output token to msgSender (the user); minAmount = minOut.
     const takeAll = encodeAbiParameters(TAKE_ALL_ABI, [args.token, args.amountOutMinimum]);
     const actions = concatHex([
@@ -123,7 +128,7 @@ export function buildV4SwapInput(args: {
   // unwrap it to native ETH for the user.
   const settleAll = encodeAbiParameters(SETTLE_ALL_ABI, [args.token, args.amountIn]);
   // TAKE the full WETH credit (amount 0 = OPEN_DELTA) to the ROUTER so it can unwrap.
-  const take = encodeAbiParameters(TAKE_ABI, [WETH_ADDRESS, UR_ADDRESS_THIS, 0n]);
+  const take = encodeAbiParameters(TAKE_ABI, [WRAPPED, UR_ADDRESS_THIS, 0n]);
   const actions = concatHex([
     toHex(V4_ACTIONS.SWAP_EXACT_IN_SINGLE, { size: 1 }),
     toHex(V4_ACTIONS.SETTLE_ALL, { size: 1 }),

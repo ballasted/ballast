@@ -6,9 +6,7 @@ import Image from "next/image";
 import { ConnectButton } from "@/components/app/ConnectButton";
 import { useNetworkGuard } from "@/hooks/useNetworkGuard";
 import { useLaunchRunnerV5, type LaunchParamsV5, type StepStatus } from "@/hooks/useLaunchRunnerV5";
-import { WETH_ADDRESS } from "@/lib/contracts";
-import { profile } from "@/lib/chainProfile";
-import { activeChain } from "@/lib/chain";
+import { ELYSIUM_CHAIN_ID, getChainConfig, tokenHref } from "@/lib/chains/registry";
 import { pinJson, pinFile, resizeImage, isAcceptedImage } from "@/lib/ipfs";
 
 // Gen-5 (Elysium) create flow. Deliberately sparse (CLAUDE.md UI principles): no
@@ -27,10 +25,11 @@ function StepIcon({ status }: { status: StepStatus }) {
   return <span className="mt-0.5 text-text-faint">○</span>;
 }
 
-export function CreateFlowV5() {
+export function CreateFlowV5({ chainId = ELYSIUM_CHAIN_ID }: { chainId?: number }) {
+  const chainCfg = getChainConfig(chainId);
   const { address: account } = useAccount();
   const { wrongNetwork, switchToActive, isSwitching, targetChainName } = useNetworkGuard();
-  const runner = useLaunchRunnerV5();
+  const runner = useLaunchRunnerV5(chainId);
 
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -81,7 +80,7 @@ export function CreateFlowV5() {
     setPinError(undefined);
     setPinning(true);
     try {
-      const quoteAsset = WETH_ADDRESS; // WHYPE on Elysium
+      const quoteAsset = chainCfg.addresses.wrappedNative; // WHYPE on Elysium
       if (!quoteAsset) throw new Error("WHYPE quote asset not configured");
       const metadataURI = await pinJson({
         name: name.trim(),
@@ -107,7 +106,7 @@ export function CreateFlowV5() {
     }
   }
 
-  const explorer = activeChain.blockExplorers?.default.url;
+  const explorer = chainCfg.explorerUrl;
   const running = runner.isRunning || pinning;
   const errorStep = runner.steps.find((s) => s.status === "error");
 
@@ -118,8 +117,8 @@ export function CreateFlowV5() {
 
   return (
     <div className="space-y-5">
-      {profile.label ? (
-        <span className="chip chip-accent w-fit">{profile.label}</span>
+      {chainCfg.label ? (
+        <span className="chip chip-accent w-fit">{chainCfg.label}</span>
       ) : null}
 
       {/* Identity */}
@@ -172,7 +171,7 @@ export function CreateFlowV5() {
         <div className="section-label">Pair &amp; fee</div>
         <div className="flex items-center justify-between text-sm">
           <span className="text-text-muted">Paired with</span>
-          <span className="chip chip-neutral">{profile.quoteSymbol}</span>
+          <span className="chip chip-neutral">{chainCfg.quoteSymbol}</span>
         </div>
         <div className="space-y-2">
           <div className="flex items-center justify-between text-sm">
@@ -209,7 +208,7 @@ export function CreateFlowV5() {
       </section>
 
       <p className="note note-neutral text-xs">
-        Liquidity is locked forever at graduation. On {activeChain.name}, the protocol
+        Liquidity is locked forever at graduation. On {chainCfg.name}, the protocol
         share accrues to the Ballast Safe (2-of-3) and is used for $BALLAST buyback
         &amp; burn once the bridge is live.
       </p>
@@ -266,7 +265,7 @@ export function CreateFlowV5() {
       {runner.result ? (
         <section className="card space-y-2 p-5 text-sm">
           <div className="text-green">Launched.</div>
-          <a className="text-text-secondary underline hover:text-green" href={`/app/token/${runner.result.token}`}>
+          <a className="text-text-secondary underline hover:text-green" href={tokenHref(runner.result.token, chainId)}>
             View token
           </a>
         </section>

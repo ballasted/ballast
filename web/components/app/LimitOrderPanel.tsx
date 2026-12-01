@@ -6,30 +6,39 @@ import { formatUnits, type Address } from "viem";
 import { ConnectButton } from "@/components/app/ConnectButton";
 import { useNetworkGuard } from "@/hooks/useNetworkGuard";
 import { useLimitOrders, type LimitSide, type LiveOrder } from "@/hooks/useLimitOrders";
-import { profile } from "@/lib/chainProfile";
-import { activeChain } from "@/lib/chain";
+import { ELYSIUM_CHAIN_ID, getChainConfig } from "@/lib/chains/registry";
 
 // Gen-5 (Elysium) on-chain limit orders via BallastHookV5. Place a single-tick range
 // order that fills as price crosses it; cancel an unfilled one; withdraw a filled one.
-export function LimitOrderPanel({ token, symbol }: { token: Address; symbol?: string }) {
+export function LimitOrderPanel({
+  token,
+  symbol,
+  chainId = ELYSIUM_CHAIN_ID,
+}: {
+  token: Address;
+  symbol?: string;
+  chainId?: number;
+}) {
+  const chainCfg = getChainConfig(chainId);
   const { address: account } = useAccount();
   const { wrongNetwork, switchToActive, isSwitching, targetChainName } = useNetworkGuard();
-  const lo = useLimitOrders(token);
+  const lo = useLimitOrders(token, undefined, chainId);
 
   const [side, setSide] = useState<LimitSide>("buy");
   const [price, setPrice] = useState("");
   const [amount, setAmount] = useState("");
 
   const tkr = symbol || "token";
-  const inputSymbol = side === "sell" ? tkr : profile.quoteSymbol;
-  const explorer = activeChain.blockExplorers?.default.url;
+  const quoteSymbol = chainCfg.quoteSymbol;
+  const inputSymbol = side === "sell" ? tkr : quoteSymbol;
+  const explorer = chainCfg.explorerUrl;
   const busy = lo.phase === "approving" || lo.phase === "placing" || lo.phase === "cancelling" || lo.phase === "withdrawing";
 
   return (
     <section className="card space-y-4 p-5">
       <div className="flex items-center justify-between">
         <div className="section-label">Limit order</div>
-        <span className="chip chip-accent">{profile.label}</span>
+        {chainCfg.label ? <span className="chip chip-accent">{chainCfg.label}</span> : null}
       </div>
 
       {/* side */}
@@ -50,7 +59,7 @@ export function LimitOrderPanel({ token, symbol }: { token: Address; symbol?: st
 
       <div className="space-y-3">
         <label className="block space-y-1">
-          <span className="text-xs text-text-muted">Price ({profile.quoteSymbol} per {tkr})</span>
+          <span className="text-xs text-text-muted">Price ({quoteSymbol} per {tkr})</span>
           <input
             className="input"
             inputMode="decimal"
@@ -75,7 +84,7 @@ export function LimitOrderPanel({ token, symbol }: { token: Address; symbol?: st
 
       <p className="note note-neutral text-xs">
         {side === "buy"
-          ? `Fills when the price falls to your target. Your ${profile.quoteSymbol} is held on-chain until then.`
+          ? `Fills when the price falls to your target. Your ${quoteSymbol} is held on-chain until then.`
           : `Fills when the price rises to your target. Your ${tkr} is held on-chain until then.`}
       </p>
 

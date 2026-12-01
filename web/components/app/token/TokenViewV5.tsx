@@ -6,17 +6,15 @@ import { formatUnits, type Address } from "viem";
 import { usePublicClient, useReadContract } from "wagmi";
 import { erc20Abi, ballastTokenAbi } from "@/lib/abis";
 import { ballastFactoryV5Abi, feeRouterV5Abi } from "@/lib/abisV5";
-import { FACTORY_ADDRESS, HOOK_ADDRESS, WETH_ADDRESS, POOL_MANAGER_ADDRESS, TOTAL_SUPPLY } from "@/lib/contracts";
-import { activeChain } from "@/lib/chain";
-import { profile } from "@/lib/chainProfile";
+import { TOTAL_SUPPLY } from "@/lib/contracts";
+import { ELYSIUM_CHAIN_ID, getChainConfig } from "@/lib/chains/registry";
 import { poolKeyForToken, poolId as computePoolId, tokenIsCurrency0, tokenPriceInQuote } from "@/lib/pool";
 import { readElysiumPoolState } from "@/lib/elysiumQuote";
 import { useProjectMeta } from "@/hooks/useProjectMeta";
 import { ipfsToGateway } from "@/lib/ipfs";
 import { SwapPanelV5 } from "@/components/app/SwapPanelV5";
 import { LimitOrderPanel } from "@/components/app/LimitOrderPanel";
-
-const CHAIN_ID = activeChain.id;
+import { ChainLogo } from "@/components/app/ChainLogo";
 
 function fmtPrice(v: bigint | undefined): string {
   if (v === undefined) return "—";
@@ -28,7 +26,14 @@ function fmtPrice(v: bigint | undefined): string {
 // Gen-5 (Elysium) token page. No treasury / backing (gen-5 has neither). Shows
 // identity, price (from pool state), swap, limit orders, the creator-fee split, and
 // the protocol-share disclosure.
-export function TokenViewV5({ token }: { token: Address }) {
+export function TokenViewV5({ token, chainId = ELYSIUM_CHAIN_ID }: { token: Address; chainId?: number }) {
+  const chainCfg = getChainConfig(chainId);
+  const CHAIN_ID = chainId;
+  const FACTORY_ADDRESS = chainCfg.addresses.factory;
+  const HOOK_ADDRESS = chainCfg.addresses.hook;
+  const WETH_ADDRESS = chainCfg.addresses.wrappedNative; // WHYPE on Elysium
+  const POOL_MANAGER_ADDRESS = chainCfg.addresses.poolManager;
+
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
 
   const { data: symbol } = useReadContract({ address: token, abi: erc20Abi, functionName: "symbol", chainId: CHAIN_ID });
@@ -130,11 +135,14 @@ export function TokenViewV5({ token }: { token: Address }) {
           <div className="flex items-center gap-2">
             <h1 className="font-serif text-xl font-semibold text-bone">{(name as string) || sym}</h1>
             <span className="chip chip-neutral">{sym}</span>
-            {profile.label ? <span className="chip chip-accent">{profile.label}</span> : null}
+            <span className="chip chip-accent">
+              <ChainLogo chainId={chainId} size={13} />
+              {chainCfg.label || chainCfg.name}
+            </span>
           </div>
           <a
             className="font-mono text-xs text-text-faint hover:text-green"
-            href={`${activeChain.blockExplorers?.default.url}/token/${token}`}
+            href={`${chainCfg.explorerUrl}/token/${token}`}
             target="_blank"
             rel="noreferrer"
           >
@@ -145,16 +153,16 @@ export function TokenViewV5({ token }: { token: Address }) {
 
       {/* stat row */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label={`Price (${profile.quoteSymbol})`} value={fmtPrice(priceWhype)} />
-        <Stat label={`FDV (${profile.quoteSymbol})`} value={fmtPrice(fdvWhype)} />
+        <Stat label={`Price (${chainCfg.quoteSymbol})`} value={fmtPrice(priceWhype)} />
+        <Stat label={`FDV (${chainCfg.quoteSymbol})`} value={fmtPrice(fdvWhype)} />
         <Stat label="Swap fee" value={swapFeeBps !== undefined ? `${Number(swapFeeBps) / 100}%` : "—"} />
         <Stat label="Status" value={graduated ? "Live" : "Not graduated"} />
       </div>
 
       {hasPool ? (
         <div className="grid gap-5 md:grid-cols-2">
-          <SwapPanelV5 token={token} symbol={sym} hasPool={hasPool} />
-          <LimitOrderPanel token={token} symbol={sym} />
+          <SwapPanelV5 token={token} symbol={sym} hasPool={hasPool} chainId={CHAIN_ID} />
+          <LimitOrderPanel token={token} symbol={sym} chainId={CHAIN_ID} />
         </div>
       ) : (
         <section className="card p-5 text-sm text-text-muted">
@@ -162,7 +170,7 @@ export function TokenViewV5({ token }: { token: Address }) {
         </section>
       )}
 
-      {feeRouter ? <FeeSplit feeRouter={feeRouter} /> : null}
+      {feeRouter ? <FeeSplit feeRouter={feeRouter} chainId={CHAIN_ID} /> : null}
 
       {/* protocol-share disclosure — exact required wording */}
       <p className="note note-neutral text-xs">
@@ -182,8 +190,8 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function FeeSplit({ feeRouter }: { feeRouter: Address }) {
-  const base = { address: feeRouter, abi: feeRouterV5Abi, chainId: CHAIN_ID } as const;
+function FeeSplit({ feeRouter, chainId }: { feeRouter: Address; chainId: number }) {
+  const base = { address: feeRouter, abi: feeRouterV5Abi, chainId } as const;
   const { data: creatorBps } = useReadContract({ ...base, functionName: "creatorBps" });
   const { data: buybackBps } = useReadContract({ ...base, functionName: "buybackBps" });
   const { data: rewardsBps } = useReadContract({ ...base, functionName: "rewardsBps" });
