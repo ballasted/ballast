@@ -160,7 +160,7 @@ export function NetworkPicker({ className }: { className?: string }) {
       {msg ? (
         <p className="text-[10px] text-warning">{msg}</p>
       ) : (
-        <p className="text-[10px] text-text-faint">BNB Chain &amp; Solana — going live today, still building.</p>
+        <p className="text-[10px] text-text-faint">BNB Chain &amp; Solana — coming soon.</p>
       )}
     </div>
   );

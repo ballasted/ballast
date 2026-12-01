@@ -97,7 +97,8 @@ describe("chain registry", () => {
     expect(isSupportedChainId(56)).toBe(true);
     const bnb = getChainConfig(56);
     expect(bnb.name).toBe("BNB Chain");
-    expect(bnb.label).toBe("beta");
+    // "soon" (not "beta") — BNB is coming-soon, not a live beta, in the picker.
+    expect(bnb.label).toBe("soon");
     expect(bnb.nativeSymbol).toBe("BNB");
     // Ballast stack not deployed on BNB yet → no core addresses.
     expect(bnb.addresses.factory).toBeUndefined();
@@ -108,7 +109,7 @@ describe("chain registry", () => {
 
   it("exposes Solana as a non-EVM selectable network (not a wagmi chain)", () => {
     expect(SOLANA_NETWORK_INFO.key).toBe("solana");
-    expect(SOLANA_NETWORK_INFO.label).toBe("beta");
+    expect(SOLANA_NETWORK_INFO.label).toBe("soon");
     // Solana is NOT an EVM chain id.
     expect(isSupportedChainId(Number("solana"))).toBe(false);
   });

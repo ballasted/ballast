@@ -55,7 +55,7 @@ export type ElysiumPoolState = {
 };
 
 /** keccak256(abi.encodePacked(poolId, POOLS_SLOT)) — the pool's state base slot. */
-function poolStateSlot(id: Hex): Hex {
+export function poolStateSlot(id: Hex): Hex {
   return keccak256(encodePacked(["bytes32", "bytes32"], [id, POOLS_SLOT]));
 }
 

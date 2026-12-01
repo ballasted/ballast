@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { type Project } from "@/hooks/useProjects";
 import { useAllProjects } from "@/hooks/useElysiumProjects";
-import { CHAIN_LIST } from "@/lib/chains/registry";
+import { CHAIN_LIST, BNB_CHAIN_ID } from "@/lib/chains/registry";
 import { useTrending } from "@/hooks/useTrending";
 import { useQuoteAssets, type QuoteAssetCandidate } from "@/hooks/useQuoteAssets";
 import { ProjectCard } from "@/components/app/ProjectCard";
@@ -300,9 +300,11 @@ function PairsStrip({ candidates }: { candidates: QuoteAssetCandidate[] }) {
 // Wordless chain selector for the board: All · Robinhood · Elysium. Mirrors the
 // .chip design-system primitives (UI principles).
 function ChainFilter({ value, onChange }: { value: number | "all"; onChange: (v: number | "all") => void }) {
+  // Only live chains appear in the filter — BNB Chain is "coming soon" (no launches
+   // yet), so it's omitted until it goes live. Robinhood + Elysium today.
   const opts: { key: number | "all"; label: string }[] = [
     { key: "all", label: "All chains" },
-    ...CHAIN_LIST.map((c) => ({ key: c.id as number, label: c.name })),
+    ...CHAIN_LIST.filter((c) => c.id !== BNB_CHAIN_ID).map((c) => ({ key: c.id as number, label: c.name })),
   ];
   return (
     <div className="flex items-center gap-1" role="group" aria-label="Chain">

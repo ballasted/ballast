@@ -7,6 +7,8 @@ import { ballastFactoryV5Abi } from "@/lib/abisV5";
 import { ELYSIUM_CHAIN_ID, getChainConfig } from "@/lib/chains/registry";
 import { liveQuery } from "@/lib/refresh";
 import { useProjects, type Project } from "./useProjects";
+import { useElysiumPrices } from "./useElysiumPrices";
+import { useHypeUsd } from "./useHypeUsd";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 
@@ -15,10 +17,12 @@ const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 // factory: no treasury, no backing lens, no asset registry. Each row maps to the
 // shared Project shape (tagged chainId 99901) so one grid renders both chains.
 //
-// Price is intentionally absent: Elysium pools are quoted in WHYPE and there is no
-// ETH/USD feed there, so a USD market cap would be fabricated — the card honestly
-// shows "—" for mcap and relies on the Graduated/On-curve pill for state. Reads are
-// tagged chainId 99901 so wagmi routes them to the Elysium transport.
+// Price: the pool's WHYPE spot price (slot0, read on-chain) × HYPE/USD (CoinGecko /
+// Pyth via useHypeUsd) → a real USD market cap, the gen-5 analogue of gen-4's pool
+// price × ETH/USD. Elysium's HYPE is Hyperliquid's bridged HYPE, so this is a real
+// price — the ETH price is NEVER used. If HYPE/USD can't resolve, USD is omitted and
+// the card shows WHYPE / "—" rather than a fabricated number. Reads are tagged
+// chainId 99901 so wagmi routes them to the Elysium transport.
 export function useElysiumProjects() {
   const cfg = getChainConfig(ELYSIUM_CHAIN_ID);
   const CHAIN_ID = ELYSIUM_CHAIN_ID;
@@ -76,6 +80,12 @@ export function useElysiumProjects() {
     query: liveQuery(configured && rows.length > 0),
   });
 
+  // Live per-token price in WHYPE (on-chain pool slot0) × HYPE/USD → a real USD
+  // market cap, exactly like gen-4 (pool price × ETH/USD). No ETH price is ever used.
+  const tokens = rows.map((r) => r[0]);
+  const prices = useElysiumPrices(tokens);
+  const hype = useHypeUsd();
+
   const projects: Project[] = [];
   let cursor = 0;
   for (const row of rows) {
@@ -86,6 +96,13 @@ export function useElysiumProjects() {
     const grad = dataRes.data?.[cursor + 3];
     cursor += 4;
     const hasPool = grad?.status === "success" ? Boolean(grad.result) : false;
+    // Price in WHYPE (1e18); USD only when HYPE/USD resolved — else undefined so the
+    // card shows WHYPE / "—" rather than an invented USD number.
+    const priceWhype = prices[token.toLowerCase()];
+    const marketPriceUsd =
+      priceWhype !== undefined && hype.usd1e18 !== undefined
+        ? (priceWhype * hype.usd1e18) / 10n ** 18n
+        : undefined;
     projects.push({
       chainId: CHAIN_ID,
       token,
@@ -101,8 +118,8 @@ export function useElysiumProjects() {
       ballasted: false,
       hasPool,
       quoteAssets: whype ? [whype] : [quoteAsset],
-      marketPriceWeth: undefined,
-      marketPriceUsd: undefined,
+      marketPriceWeth: priceWhype,
+      marketPriceUsd,
       depthToDoubleUsd: undefined,
     });
   }

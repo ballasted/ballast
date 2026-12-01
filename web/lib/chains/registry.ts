@@ -164,7 +164,7 @@ const BNB_CONFIG: ChainConfig = {
   id: 56,
   chain: bsc,
   generation: 5,
-  label: "beta",
+  label: "soon",
   name: "BNB Chain",
   nativeSymbol: "BNB",
   quoteSymbol: "WBNB",
@@ -201,7 +201,7 @@ export const CHAIN_LIST: ChainConfig[] = [ROBINHOOD_CONFIG, ELYSIUM_CONFIG, BNB_
 export const SOLANA_NETWORK_INFO = {
   key: SOLANA_NETWORK,
   name: "Solana",
-  label: "beta",
+  label: "soon",
   logo: "/chain/solana.svg",
   explorerUrl: "https://solscan.io",
 } as const;
