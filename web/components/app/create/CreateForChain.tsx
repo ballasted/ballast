@@ -1,15 +1,13 @@
 "use client";
 
 import { CreateFlow } from "./CreateFlow";
-import { CreateFlowV5 } from "./CreateFlowV5";
-import { useActiveChainId } from "@/lib/chains/useActiveChain";
-import { getChainConfig } from "@/lib/chains/registry";
+import { useActiveNetworkId } from "@/lib/chains/useActiveChain";
 
-// Picks the gen-4 (Robinhood) or gen-5 (Elysium) create flow from the RUNTIME
-// selected chain (network picker) — not a build-time flag. The Robinhood flow is
-// the default-chain case, so with no selection this renders exactly as before.
+// Every chain renders the SAME Robinhood (gen-4) create page — one shared UI — with
+// only a per-chain adapter building the contract call and capability flags disabling
+// what a chain's deployed contracts don't support. Robinhood (the default network)
+// renders byte-identically to before.
 export function CreateForChain() {
-  const chainId = useActiveChainId();
-  const gen5 = getChainConfig(chainId).generation === 5;
-  return gen5 ? <CreateFlowV5 chainId={chainId} /> : <CreateFlow />;
+  const networkId = useActiveNetworkId();
+  return <CreateFlow networkId={networkId} />;
 }
