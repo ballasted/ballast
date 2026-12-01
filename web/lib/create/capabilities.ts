@@ -5,6 +5,7 @@ import {
   type NetworkId,
   SOLANA_NETWORK,
 } from "@/lib/chains/registry";
+import { FACTORY_ADDRESS } from "@/lib/contracts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CREATE CAPABILITIES — which Robinhood (gen-4) create features a given network's
@@ -88,14 +89,23 @@ export function createChainInfo(network: NetworkId): CreateChainInfo {
   const gen5 = cfg.generation === 5;
   const caps =
     cfg.id === ROBINHOOD_CHAIN_ID ? ROBINHOOD_CAPS : cfg.id === ELYSIUM_CHAIN_ID ? ELYSIUM_CAPS : NONE;
+  // Launchable only when the Ballast factory is actually deployed on this chain.
+  // CRITICAL (prod regression fix): Robinhood resolves its factory from the gen-4
+  // BUILD-TIME constant `FACTORY_ADDRESS` (a STATIC `process.env.NEXT_PUBLIC_FACTORY_ADDRESS`
+  // literal that Next.js inlines into the client bundle) — the SAME source the gen-4
+  // launch runner uses. The registry's `cfg.addresses.factory` comes from `envAddr(name)`,
+  // a DYNAMIC `process.env[name]` lookup that Next.js canNOT inline for the client, so it
+  // is `undefined` in production and wrongly disabled Robinhood. Robinhood depends on NO
+  // new env var — only its existing build-time constant, exactly as before.
+  const launchable =
+    cfg.id === ROBINHOOD_CHAIN_ID ? Boolean(FACTORY_ADDRESS) : Boolean(cfg.addresses.factory);
   return {
     networkId: network,
     chainId: cfg.id,
     isSolana: false,
     isEvm: true,
     gen5,
-    // Launchable only when the Ballast factory is actually deployed on this chain.
-    launchable: Boolean(cfg.addresses.factory),
+    launchable,
     name: cfg.name,
     quoteSymbol: cfg.quoteSymbol,
     nativeSymbol: cfg.nativeSymbol,

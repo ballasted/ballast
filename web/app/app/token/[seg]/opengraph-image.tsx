@@ -39,7 +39,11 @@ const C = {
   rule: "linear-gradient(90deg, rgba(34,201,58,0.45), rgba(34,201,58,0.05) 52%, rgba(34,201,58,0))",
 };
 
-export default async function Image({ params }: { params: Promise<{ address: string }> }) {
+// This is the OG for the BARE /app/token/<address> route (default chain, gen-4),
+// where the single `[seg]` segment IS the token address. Chain-scoped tokens live
+// at /app/token/<chain>/<address> (the nested [seg]/[address] route) which has no
+// per-token OG — they get the generic site card, exactly as before this merge.
+export default async function Image({ params }: { params: Promise<{ seg: string }> }) {
   try {
     return await renderCard(params);
   } catch {
@@ -53,8 +57,8 @@ export default async function Image({ params }: { params: Promise<{ address: str
   }
 }
 
-async function renderCard(params: Promise<{ address: string }>) {
-  const { address } = await params;
+async function renderCard(params: Promise<{ seg: string }>) {
+  const { seg: address } = await params;
   const isAddr = /^0x[0-9a-fA-F]{40}$/.test(address);
   // Hidden (test/smoke) tokens never get a share card — skip the reads and render
   // a neutral card with no ticker, name, or figures.

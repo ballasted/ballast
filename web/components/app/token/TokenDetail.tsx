@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Address } from "viem";
@@ -65,25 +65,23 @@ type TabId = "trades" | "holders" | "about";
 // branch renders a dedicated, treasury-free view; gen-4 (Robinhood) the full
 // backing-aware view. Both the bare /app/token/[address] route (default chain) and
 // the chain-scoped /app/token/[chain]/[address] route render THIS.
-export function TokenDetail({ chainId }: { chainId: number }) {
+export function TokenDetail({ chainId, address }: { chainId: number; address: string }) {
   const gen5 = getChainConfig(chainId).generation === 5;
-  if (gen5) return <ElysiumTokenDetail chainId={chainId} />;
-  return <RobinhoodTokenDetail />;
+  if (gen5) return <ElysiumTokenDetail chainId={chainId} address={address} />;
+  return <RobinhoodTokenDetail address={address} />;
 }
 
-function ElysiumTokenDetail({ chainId }: { chainId: number }) {
-  const params = useParams();
-  const raw = typeof params.address === "string" ? params.address : "";
+function ElysiumTokenDetail({ chainId, address }: { chainId: number; address: string }) {
+  const raw = address;
   const isAddr = /^0x[0-9a-fA-F]{40}$/.test(raw);
   if (!isAddr) return <div className="card p-5 text-sm text-text-muted">Invalid token address.</div>;
   return <TokenViewV5 token={raw as Address} chainId={chainId} />;
 }
 
-function RobinhoodTokenDetail() {
-  const params = useParams();
+function RobinhoodTokenDetail({ address }: { address: string }) {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const raw = typeof params.address === "string" ? params.address : "";
+  const raw = address;
   const isAddr = /^0x[0-9a-fA-F]{40}$/.test(raw);
   const token = isAddr ? (raw as Address) : undefined;
   const retired = isRetiredToken(token);

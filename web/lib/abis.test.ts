@@ -65,4 +65,24 @@ describe("ballastFactoryAbi.launch — write calldata must match the CURRENTLY L
     });
     expect(data).toMatch(/^0x[0-9a-f]+$/);
   });
+
+  // GOLDEN gen-4 calldata regression. The multichain merge (c9e33a8) added a
+  // gen-5 launch path alongside this one; it MUST NOT have changed a single byte
+  // of the gen-4 createAndLaunch calldata. This pins the exact selector + ABI
+  // encoding for the real gen-4 `launch` call built in useLaunchRunner.ts — the
+  // same args order [name, symbol, noticePeriod, metadataURI, quoteAssets]. Any
+  // change to the selector or arg encoding fails here before it can reach a user.
+  it("gen-4 launch calldata is byte-for-byte unchanged from before the multichain merge", () => {
+    const data = encodeFunctionData({
+      abi: ballastFactoryAbi,
+      functionName: "launch",
+      args: ["Name", "SYM", 604800n, "ipfs://x", ["0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73"]],
+    });
+    // selector = keccak256("launch(string,string,uint256,string,address[])")[0:4]
+    expect(data.slice(0, 10)).toBe("0xe94ebfbb");
+    // Full ABI-encoded calldata captured from this exact call before the merge.
+    expect(data).toBe(
+      "0xe94ebfbb00000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000093a800000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000016000000000000000000000000000000000000000000000000000000000000000044e616d6500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000353594d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008697066733a2f2f7800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000bd7d308f8e1639fab988df18a8011f41eacad73",
+    );
+  });
 });
