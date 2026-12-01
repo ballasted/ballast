@@ -1,22 +1,39 @@
 import type { Metadata, Viewport } from "next";
-import { Space_Grotesk, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { SAME_AS, X_HANDLE } from "@/lib/links";
 import "./globals.css";
 
-// Self-hosted at build time by next/font (no runtime request to Google Fonts,
-// so this doesn't reopen the "marketing bundle stays offline-safe" concern the
-// previous system-font stack was chosen for — see tailwind.config.ts).
+// Fonts are SELF-HOSTED from files committed in ./fonts (next/font/local), NOT
+// fetched from Google at build time. `next/font/google` makes a build-time request
+// to Google Fonts, which fails on CI/Vercel when that fetch is blocked or flaky
+// (the loader throws "Cannot read properties of null (reading '1')" parsing an empty
+// response). Shipping the woff2 files removes that network dependency entirely while
+// keeping the exact same families + CSS variables. The files are the Fontsource
+// variable builds (wght axis), so every weight we used still resolves.
 //
-// Single UI typeface sitewide (Space Grotesk, weights 400-700) — the display
-// serif register (Playfair Display) is retired; `--font-display` now points
-// at the same family so any lingering `font-serif` usage still resolves
-// instead of silently falling back to a system serif.
-const sans = Space_Grotesk({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-sans", display: "swap" });
-// Same family, second next/font instance so `--font-display` (the token
-// `font-serif` still resolves to in tailwind.config.ts) points at Space
-// Grotesk too rather than silently falling back to a system serif.
-const display = Space_Grotesk({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-display", display: "swap" });
-const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
+// Single UI typeface sitewide (Space Grotesk) — the display serif register (Playfair
+// Display) is retired; `--font-display` now points at the same family so any lingering
+// `font-serif` usage still resolves instead of silently falling back to a system serif.
+const sans = localFont({
+  src: "./fonts/SpaceGrotesk.woff2",
+  weight: "300 700",
+  variable: "--font-sans",
+  display: "swap",
+});
+// Same family, second instance so `--font-display` (the token `font-serif` still
+// resolves to in tailwind.config.ts) points at Space Grotesk too.
+const display = localFont({
+  src: "./fonts/SpaceGrotesk.woff2",
+  weight: "300 700",
+  variable: "--font-display",
+  display: "swap",
+});
+const mono = localFont({
+  src: "./fonts/JetBrainsMono.woff2",
+  weight: "100 800",
+  variable: "--font-mono",
+  display: "swap",
+});
 
 // ROOT LAYOUT — html/body only. Deliberately contains NO web3 providers.
 // Wallet providers must wrap ONLY the /app segment (app/app/layout.tsx), so a
